@@ -20,6 +20,8 @@ public enum VideoCodec: String, Sendable, Codable, Equatable {
 public struct Handshake: Sendable, Codable, Equatable {
     public var protocolVersion: Int
     public var role: PeerRole
+    /// Pad 端首次啟動時產生並持久化的識別碼。Mac 以它辨識已信任裝置（TOFU）。
+    public var clientId: UUID
     public var deviceName: String
     public var appVersion: String
     /// Pad 端可硬解的編碼，依偏好排序。
@@ -28,21 +30,32 @@ public struct Handshake: Sendable, Codable, Equatable {
     public init(
         protocolVersion: Int = WandDoConstants.protocolVersion,
         role: PeerRole,
+        clientId: UUID,
         deviceName: String,
         appVersion: String,
         supportedCodecs: [VideoCodec]
     ) {
         self.protocolVersion = protocolVersion
         self.role = role
+        self.clientId = clientId
         self.deviceName = deviceName
         self.appVersion = appVersion
         self.supportedCodecs = supportedCodecs
     }
 }
 
-/// Mac → Pad 的握手回應。
+public enum HandshakeStatus: String, Sendable, Codable, Equatable {
+    /// 已信任，可開始送指令。
+    case accepted
+    /// 首次連線，等待 Mac 使用者核准。此時不得送出任何指令。
+    case pendingApproval
+    /// 被拒絕，連線隨後關閉。
+    case rejected
+}
+
+/// Mac → Pad 的握手回應。首次連線會先收到 `pendingApproval`，核准後再收到 `accepted`。
 public struct HandshakeAck: Sendable, Codable, Equatable {
-    public var accepted: Bool
+    public var status: HandshakeStatus
     public var protocolVersion: Int
     /// 拒絕時的原因。
     public var reason: String?
@@ -51,15 +64,17 @@ public struct HandshakeAck: Sendable, Codable, Equatable {
     public var streamedDisplayID: DisplayID?
     public var codec: VideoCodec?
 
+    public var isAccepted: Bool { status == .accepted }
+
     public init(
-        accepted: Bool,
+        status: HandshakeStatus,
         protocolVersion: Int = WandDoConstants.protocolVersion,
         reason: String? = nil,
         theme: WandDoTheme,
         streamedDisplayID: DisplayID? = nil,
         codec: VideoCodec? = nil
     ) {
-        self.accepted = accepted
+        self.status = status
         self.protocolVersion = protocolVersion
         self.reason = reason
         self.theme = theme

@@ -1,0 +1,113 @@
+import ApplicationServices
+import CoreGraphics
+import WandDoCore
+
+/// 透過 Accessibility（AXUIElement）移動／縮放／最小化視窗。只使用公開 API。
+///
+/// 做成 actor：AX 呼叫可能因目標 App 無回應而阻塞，不能卡住主執行緒；
+/// `AXUIElement` 也不是 Sendable，限制在 actor 內部使用即可。
+actor AXWindowController {
+    enum Outcome: Sendable, Equatable {
+        case done
+        case notTrusted
+        case windowNotFound
+        case failed(String)
+    }
+
+    private struct AXWindow {
+        let element: AXUIElement
+        let frame: CGRect
+    }
+
+    /// - Parameters:
+    ///   - window: 目標視窗（來自 `WindowScanner`）。
+    ///   - siblings: 同一個 App 的視窗，維持 CGWindowList 的 z-order，用來配對 AX 視窗。
+    func perform(_ plan: WindowActionPlan, window: WindowInfo, siblings: [WindowInfo]) -> Outcome {
+        guard AXIsProcessTrusted() else { return .notTrusted }
+
+        let axWindows = standardWindows(pid: window.pid)
+        let cgEntries = siblings.filter { $0.pid == window.pid }
+            .map { CGWindowEntry(id: $0.id, pid: $0.pid, frame: $0.frame) }
+        let axEntries = axWindows.enumerated()
+            .map { AXWindowEntry(index: $0.offset, pid: window.pid, frame: $0.element.frame) }
+
+        guard let index = WindowMatcher.match(cgWindows: cgEntries, axWindows: axEntries)[window.id] else {
+            return .windowNotFound
+        }
+        let element = axWindows[index].element
+
+        switch plan {
+        case .minimize:
+            let error = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            return error == .success ? .done : .failed("最小化失敗（AXError \(error.rawValue)）")
+
+        case .move(let move):
+            var firstError: AXError = .success
+            for step in move.steps {
+                let error: AXError
+                switch step {
+                case .setSize(let size): error = set(size: size, on: element)
+                case .setPosition(let point): error = set(position: point, on: element)
+                }
+                if error != .success && firstError == .success { firstError = error }
+            }
+            _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            return firstError == .success ? .done : .failed("移動視窗失敗（AXError \(firstError.rawValue)）")
+        }
+    }
+
+    // MARK: AX 讀寫
+
+    private func standardWindows(pid: Int32) -> [AXWindow] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.6)   // 避免無回應的 App 卡住
+
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let elements = value as? [AXUIElement]
+        else { return [] }
+
+        return elements.compactMap { element in
+            AXUIElementSetMessagingTimeout(element, 0.6)
+            guard string(kAXSubroleAttribute, of: element) == kAXStandardWindowSubrole,
+                  let position = point(kAXPositionAttribute, of: element),
+                  let size = size(kAXSizeAttribute, of: element)
+            else { return nil }
+            return AXWindow(element: element, frame: CGRect(origin: position, size: size))
+        }
+    }
+
+    private func string(_ attribute: String, of element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private func point(_ attribute: String, of element: AXUIElement) -> CGPoint? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var result = CGPoint.zero
+        return AXValueGetValue(value as! AXValue, .cgPoint, &result) ? result : nil
+    }
+
+    private func size(_ attribute: String, of element: AXUIElement) -> CGSize? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var result = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &result) ? result : nil
+    }
+
+    private func set(size: CGSize, on element: AXUIElement) -> AXError {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return .failure }
+        return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+    }
+
+    private func set(position: CGPoint, on element: AXUIElement) -> AXError {
+        var position = position
+        guard let value = AXValueCreate(.cgPoint, &position) else { return .failure }
+        return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+    }
+}

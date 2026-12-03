@@ -1,0 +1,353 @@
+import AppKit
+import QuartzCore
+import WandDoCore
+
+/// 單一顯示器上的光球與視窗高亮繪製。全部用 Core Animation 圖層，座標為此面板的本地 AppKit 座標。
+@MainActor
+final class OrbCanvasView: NSView {
+    private static let orbBox: CGFloat = 160
+
+    private let highlightLayer = CAShapeLayer()
+    private let orbLayer = CALayer()
+    private let glow = CAGradientLayer()
+    private let ringOuter = CAShapeLayer()
+    private let ringInner = CAShapeLayer()
+    private let starRing = CAShapeLayer()
+    private let core = CAGradientLayer()
+    private let glint = CAShapeLayer()
+
+    private var theme = WandDoTheme.default
+    private var style = WandDoTheme.default.effectStyle(reduceMotion: false)
+    private var reduceMotion = false
+    private var isGrabbed = false
+    private var highlightRect: CGRect?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.opacity = 0
+        buildLayers()
+        apply(theme: theme, reduceMotion: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlightLayer.frame = bounds
+        if let highlightRect { highlightLayer.path = Self.roundedPath(highlightRect) }
+        CATransaction.commit()
+    }
+
+    // MARK: 建構
+
+    private func buildLayers() {
+        guard let root = layer else { return }
+        let box = Self.orbBox
+
+        highlightLayer.lineWidth = 2.5
+        highlightLayer.shadowOpacity = 0.9
+        highlightLayer.shadowRadius = 14
+        highlightLayer.shadowOffset = .zero
+        highlightLayer.isHidden = true
+        root.addSublayer(highlightLayer)
+
+        orbLayer.bounds = CGRect(x: 0, y: 0, width: box, height: box)
+        orbLayer.isHidden = true
+        root.addSublayer(orbLayer)
+
+        func place(_ l: CALayer, diameter: CGFloat) {
+            l.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+            l.position = CGPoint(x: box / 2, y: box / 2)
+        }
+        func circlePath(_ d: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: 0, y: 0, width: d, height: d), transform: nil) }
+
+        place(glow, diameter: 128)
+        glow.type = .radial
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        glow.locations = [0, 0.5, 1]
+        orbLayer.addSublayer(glow)
+
+        place(starRing, diameter: 96)
+        starRing.path = circlePath(96)
+        starRing.fillColor = nil
+        starRing.lineWidth = 2
+        starRing.lineCap = .round
+        starRing.lineDashPattern = [1.5, 8]
+        orbLayer.addSublayer(starRing)
+
+        place(ringOuter, diameter: 68)
+        ringOuter.path = circlePath(68)
+        ringOuter.fillColor = nil
+        ringOuter.lineWidth = 1
+        orbLayer.addSublayer(ringOuter)
+
+        place(ringInner, diameter: 46)
+        ringInner.path = circlePath(46)
+        ringInner.fillColor = nil
+        ringInner.lineWidth = 1.5
+        orbLayer.addSublayer(ringInner)
+
+        place(core, diameter: 22)
+        core.type = .radial
+        core.startPoint = CGPoint(x: 0.4, y: 0.62)
+        core.endPoint = CGPoint(x: 1.0, y: 0.0)
+        let mask = CAShapeLayer()
+        mask.path = circlePath(22)
+        core.mask = mask
+        orbLayer.addSublayer(core)
+
+        place(glint, diameter: 8)
+        glint.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 8, height: 5), transform: nil)
+        glint.position = CGPoint(x: box / 2 - 4, y: box / 2 + 5)
+        orbLayer.addSublayer(glint)
+    }
+
+    // MARK: 主題
+
+    func apply(theme: WandDoTheme, reduceMotion: Bool) {
+        self.theme = theme
+        self.reduceMotion = reduceMotion
+        style = theme.effectStyle(reduceMotion: reduceMotion)
+        let p = theme.palette
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        glow.colors = [
+            NSColor(p.accentStart.withAlpha(0.55)).cgColor,
+            NSColor(p.accentEnd.withAlpha(0.20)).cgColor,
+            NSColor(p.accentEnd.withAlpha(0)).cgColor,
+        ]
+        ringOuter.strokeColor = NSColor(p.accentEnd.withAlpha(0.6)).cgColor
+        ringInner.strokeColor = NSColor(p.accentStart.withAlpha(0.9)).cgColor
+        core.colors = [NSColor(p.highlight).cgColor, NSColor(p.accentStart).cgColor]
+        glint.fillColor = NSColor(p.highlight.withAlpha(0.85)).cgColor
+
+        starRing.strokeColor = NSColor(p.highlight.withAlpha(0.85)).cgColor
+        starRing.isHidden = !style.showsStarRing
+
+        highlightLayer.strokeColor = NSColor(p.windowBorder.withAlpha(0.95)).cgColor
+        highlightLayer.fillColor = NSColor(p.windowBorder.withAlpha(0.07)).cgColor
+        highlightLayer.shadowColor = NSColor(p.windowBorder).cgColor
+        CATransaction.commit()
+
+        updateAnimations()
+    }
+
+    /// 星環旋轉與光暈呼吸。「減少動態效果」開啟時全部停止，只留靜態發光。
+    private func updateAnimations() {
+        starRing.removeAnimation(forKey: "spin")
+        glow.removeAnimation(forKey: "breathe")
+        guard !reduceMotion else { return }
+
+        if let period = style.starRingRotationPeriod {
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = -2 * Double.pi
+            spin.duration = period
+            spin.repeatCount = .infinity
+            starRing.add(spin, forKey: "spin")
+        }
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 0.7
+        breathe.toValue = 1.0
+        breathe.duration = 2.4
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glow.add(breathe, forKey: "breathe")
+    }
+
+    // MARK: 更新
+
+    /// - Parameters:
+    ///   - orbCenter: 光球中心（本地座標）。nil 代表光球不在這個顯示器上。
+    ///   - highlight: 目標視窗外框（本地座標）。
+    func update(orbCenter: CGPoint?, highlight: CGRect?, grabbed: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let orbCenter {
+            orbLayer.position = orbCenter
+            orbLayer.isHidden = false
+        } else {
+            orbLayer.isHidden = true
+        }
+        highlightRect = highlight
+        if let highlight {
+            highlightLayer.path = Self.roundedPath(highlight)
+            highlightLayer.isHidden = false
+        } else {
+            highlightLayer.isHidden = true
+        }
+        CATransaction.commit()
+
+        setGrabbed(grabbed)
+    }
+
+    private func setGrabbed(_ grabbed: Bool) {
+        guard grabbed != isGrabbed else { return }
+        isGrabbed = grabbed
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(reduceMotion ? 0 : 0.18)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        func scale(_ s: CGFloat) -> CATransform3D { CATransform3DMakeScale(s, s, 1) }
+        ringInner.transform = scale(grabbed ? 0.72 : 1)
+        ringOuter.transform = scale(grabbed ? 0.86 : 1)
+        core.transform = scale(grabbed ? 1.25 : 1)
+        glow.transform = scale(grabbed ? 0.85 : 1)
+        CATransaction.commit()
+    }
+
+    func setOpacity(_ value: Float, duration: TimeInterval) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(reduceMotion ? min(duration, 0.1) : duration)
+        layer?.opacity = value
+        CATransaction.commit()
+    }
+
+    private static func roundedPath(_ rect: CGRect) -> CGPath {
+        let r = rect.insetBy(dx: -1, dy: -1)
+        return CGPath(roundedRect: r, cornerWidth: 12, cornerHeight: 12, transform: nil)
+    }
+
+    // MARK: 跨屏拋擲
+
+    /// 沿弧線畫出流光；星辰奇幻（未開啟減少動態）另外灑星塵。
+    func playCast(from: CGPoint, to: CGPoint) {
+        guard let root = layer else { return }
+        let path = Self.arcPath(from: from, to: to)
+        let p = theme.palette
+        let total: CFTimeInterval = 0.62
+
+        let container = CALayer()
+        container.frame = bounds
+        root.addSublayer(container)
+
+        func stroke(width: CGFloat, alpha: CGFloat) -> CALayer {
+            let gradient = CAGradientLayer()
+            gradient.frame = bounds
+            gradient.colors = [
+                NSColor(p.accentStart.withAlpha(alpha)).cgColor,
+                NSColor(p.accentEnd.withAlpha(alpha)).cgColor,
+            ]
+            let w = max(bounds.width, 1), h = max(bounds.height, 1)
+            gradient.startPoint = CGPoint(x: from.x / w, y: from.y / h)
+            gradient.endPoint = CGPoint(x: to.x / w, y: to.y / h)
+
+            let mask = CAShapeLayer()
+            mask.frame = bounds
+            mask.path = path
+            mask.fillColor = nil
+            mask.strokeColor = NSColor.white.cgColor
+            mask.lineWidth = width
+            mask.lineCap = .round
+            gradient.mask = mask
+
+            if reduceMotion {
+                // 不播放繪製動畫：整條弧線直接出現再淡出。
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 1
+                fade.toValue = 0
+                fade.duration = total
+                fade.fillMode = .forwards
+                gradient.add(fade, forKey: "fade")
+            } else {
+                let head = CABasicAnimation(keyPath: "strokeEnd")
+                head.fromValue = 0
+                head.toValue = 1
+                head.duration = 0.4
+                head.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+                let tail = CABasicAnimation(keyPath: "strokeStart")
+                tail.fromValue = 0
+                tail.toValue = 1
+                tail.beginTime = 0.2
+                tail.duration = 0.4
+                tail.timingFunction = CAMediaTimingFunction(name: .easeIn)
+
+                let group = CAAnimationGroup()
+                group.animations = [head, tail]
+                group.duration = total
+                group.isRemovedOnCompletion = false
+                group.fillMode = .forwards
+                mask.add(group, forKey: "draw")
+                mask.strokeEnd = 1
+                mask.strokeStart = 1
+            }
+            return gradient
+        }
+        container.addSublayer(stroke(width: 9, alpha: 0.22))
+        container.addSublayer(stroke(width: 3.5, alpha: 0.95))
+
+        var emitter: CAEmitterLayer?
+        if style.emitsStardust && !reduceMotion {
+            let e = CAEmitterLayer()
+            e.frame = bounds
+            e.emitterShape = .point
+            e.emitterPosition = from
+            e.renderMode = .additive
+            let cell = CAEmitterCell()
+            cell.contents = Self.dotImage
+            cell.birthRate = 90
+            cell.lifetime = 0.7
+            cell.lifetimeRange = 0.3
+            cell.velocity = 18
+            cell.velocityRange = 10
+            cell.emissionRange = 2 * .pi
+            cell.scale = 0.5
+            cell.scaleRange = 0.3
+            cell.scaleSpeed = -0.4
+            cell.alphaSpeed = -1.2
+            cell.color = NSColor(p.highlight).cgColor
+            e.emitterCells = [cell]
+            container.addSublayer(e)
+
+            let travel = CAKeyframeAnimation(keyPath: "emitterPosition")
+            travel.path = path
+            travel.duration = 0.4
+            travel.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            travel.fillMode = .forwards
+            travel.isRemovedOnCompletion = false
+            e.add(travel, forKey: "travel")
+            emitter = e
+        }
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(420))
+            emitter?.birthRate = 0
+            try? await Task.sleep(for: .milliseconds(900))
+            container.removeFromSuperlayer()
+        }
+    }
+
+    private static func arcPath(from: CGPoint, to: CGPoint) -> CGPath {
+        let mid = CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2)
+        let dx = to.x - from.x, dy = to.y - from.y
+        let length = max(hypot(dx, dy), 1)
+        // 垂直於行進方向偏移 18%，並偏向畫面上方。
+        var nx = -dy / length, ny = dx / length
+        if ny < 0 { nx = -nx; ny = -ny }
+        let control = CGPoint(x: mid.x + nx * length * 0.18, y: mid.y + ny * length * 0.18)
+        let path = CGMutablePath()
+        path.move(to: from)
+        path.addQuadCurve(to: to, control: control)
+        return path
+    }
+
+    private static let dotImage: CGImage? = {
+        let size = 8
+        guard let ctx = CGContext(
+            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: 0, y: 0, width: size, height: size))
+        return ctx.makeImage()
+    }()
+}

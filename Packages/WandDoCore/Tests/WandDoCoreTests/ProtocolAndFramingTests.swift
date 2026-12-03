@@ -14,9 +14,10 @@ struct ControlMessageTests {
         backingScale: 2, isPrimary: false)
 
     static let samples: [ControlMessage] = [
-        .hello(Handshake(role: .pad, deviceName: "iPad Pro", appVersion: "0.1.0", supportedCodecs: [.hevc, .h264])),
-        .helloAck(HandshakeAck(accepted: true, theme: .starlightFantasy, streamedDisplayID: 5, codec: .h264)),
-        .helloAck(HandshakeAck(accepted: false, reason: "版本不符", theme: .arcaneDark)),
+        .hello(Handshake(role: .pad, clientId: UUID(uuidString: "5B1C2D3E-0000-4000-8000-000000000001")!, deviceName: "iPad Pro", appVersion: "0.1.0", supportedCodecs: [.hevc, .h264])),
+        .helloAck(HandshakeAck(status: .accepted, theme: .starlightFantasy, streamedDisplayID: 5, codec: .h264)),
+        .helloAck(HandshakeAck(status: .pendingApproval, theme: .arcaneDark)),
+        .helloAck(HandshakeAck(status: .rejected, reason: "版本不符", theme: .arcaneDark)),
         .displaySnapshot(DisplaySnapshot(sequence: 3, displays: [display], streamedDisplayID: 5)),
         .windowSnapshot(WindowSnapshot(sequence: 9, windows: [
             WindowInfo(id: 42, pid: 321, ownerName: "Safari", title: "WandDo", frame: CGRect(x: 10, y: 20, width: 800, height: 600), displayID: 5),
