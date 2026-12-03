@@ -118,6 +118,16 @@ public struct FlickTracker: Sendable {
         buffer.append(sample)
     }
 
+    /// 不結束追蹤，只看目前緩衝區是否已構成 Flick／Cast。
+    /// 給「點一下鎖定」模式使用：抓住視窗之後，一旦快甩就立刻觸發，不需要持續捏著。
+    public func peek(
+        now: TimeInterval? = nil,
+        castTargets: [FlickDirection: DisplayID] = [:]
+    ) -> FlickResult? {
+        guard isTracking else { return nil }
+        return FlickClassifier.classify(buffer: buffer, now: now, castTargets: castTargets, configuration: configuration)
+    }
+
     /// 結束追蹤並判定。
     public mutating func finish(
         now: TimeInterval? = nil,
