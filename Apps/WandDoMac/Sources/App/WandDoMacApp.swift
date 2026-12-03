@@ -33,6 +33,26 @@ struct MenuContent: View {
 
     var body: some View {
         Text(model.statusLine)
+        Text(model.streamStatus)
+
+        if !model.isScreenCaptureGranted {
+            Button("需要螢幕錄製權限…") { model.windows.showSettings(model: model) }
+                .accessibilityHint("串流副螢幕給 iPad 前必須授權")
+        }
+
+        Divider()
+
+        Menu("串流目標顯示器") {
+            Picker("串流目標顯示器", selection: $model.streamDisplayPreference) {
+                Text(model.automaticLabel).tag(DisplayID?.none)
+                ForEach(model.displays) { display in
+                    Text(model.displayLabel(display)).tag(Optional(display.id))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+        .accessibilityLabel("串流目標顯示器")
 
         Divider()
 

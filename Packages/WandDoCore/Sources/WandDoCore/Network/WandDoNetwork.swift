@@ -12,9 +12,13 @@ public enum WandDoNetwork {
         return parameters
     }
 
-    /// Video Channel：同樣的低延遲 TCP 設定，但不套用 Control 訊框（影像自帶封包格式，見 Phase 3）。
+    /// Video Channel：同樣的低延遲 TCP 設定，套用 Video 訊框（`[type][length][payload]`）。
     public static func videoParameters() -> NWParameters {
-        baseParameters()
+        let parameters = baseParameters()
+        parameters.defaultProtocolStack.applicationProtocols.insert(
+            NWProtocolFramer.Options(definition: WandDoVideoFramer.definition), at: 0
+        )
+        return parameters
     }
 
     private static func baseParameters() -> NWParameters {

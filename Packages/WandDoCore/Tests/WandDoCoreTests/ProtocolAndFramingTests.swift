@@ -27,6 +27,9 @@ struct ControlMessageTests {
         .action(ActionCommand(action: .cast(toDisplay: 1), windowID: 42, timestamp: 14)),
         .action(ActionCommand(action: .snapLeft, timestamp: 15)),
         .themeChanged(.starlightFantasy),
+        .videoOffer(VideoOffer(port: 53124, sessionToken: SessionToken(bytes: Data((0..<16).map(UInt8.init)))!,
+                               displayId: 5, width: 2360, height: 1640, fps: 60, codec: .h264)),
+        .requestKeyframe,
     ]
 
     @Test(arguments: samples)
@@ -40,6 +43,26 @@ struct ControlMessageTests {
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(object["type"] as? String == "themeChanged")
         #expect(object["payload"] as? String == "arcaneDark")
+    }
+
+    @Test func videoOfferWireFormat() throws {
+        let offer = VideoOffer(port: 1234, sessionToken: SessionToken(bytes: Data(repeating: 0xAB, count: 16))!,
+                               displayId: 7, width: 1920, height: 1080, fps: 60)
+        let data = try ControlMessageCoder.encode(.videoOffer(offer))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload = try #require(object["payload"] as? [String: Any])
+        #expect(object["type"] as? String == "videoOffer")
+        #expect(payload["port"] as? Int == 1234)
+        #expect(payload["displayId"] as? Int == 7)
+        #expect(payload["width"] as? Int == 1920 && payload["height"] as? Int == 1080 && payload["fps"] as? Int == 60)
+        #expect(payload["sessionToken"] as? String == Data(repeating: 0xAB, count: 16).base64EncodedString())
+    }
+
+    @Test func requestKeyframeHasNoPayload() throws {
+        let data = try ControlMessageCoder.encode(.requestKeyframe)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["type"] as? String == "requestKeyframe")
+        #expect(object["payload"] == nil)
     }
 
     @Test func unknownTypeFailsToDecode() {
@@ -115,7 +138,9 @@ struct FramerLoopbackTests {
         #expect(p.includePeerToPeer)
         #expect(p.defaultProtocolStack.applicationProtocols.contains { $0 is NWProtocolFramer.Options })
         #expect(WandDoNetwork.videoParameters().includePeerToPeer)
-        #expect(!WandDoNetwork.videoParameters().defaultProtocolStack.applicationProtocols.contains { $0 is NWProtocolFramer.Options })
+        #expect(WandDoNetwork.videoParameters().defaultProtocolStack.applicationProtocols.contains { $0 is NWProtocolFramer.Options })
+        let videoTCP = WandDoNetwork.videoParameters().defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options
+        #expect(videoTCP?.noDelay == true)
         let tcp = p.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options
         #expect(tcp?.noDelay == true)
     }

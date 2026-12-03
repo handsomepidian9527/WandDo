@@ -83,6 +83,30 @@ public struct HandshakeAck: Sendable, Codable, Equatable {
     }
 }
 
+/// Mac → Pad：裝置核准後，邀請 Pad 連入 Video Channel。
+/// Pad 以 Control 連線所用的同一個主機位址連到 `port`，並在第一個封包送出 `sessionToken`。
+public struct VideoOffer: Sendable, Codable, Equatable {
+    public var port: UInt16
+    /// 單次使用的 16-byte 憑證（JSON 中為 base64）。
+    public var sessionToken: SessionToken
+    public var displayId: DisplayID
+    /// 編碼後的像素尺寸。
+    public var width: Int
+    public var height: Int
+    public var fps: Int
+    public var codec: VideoCodec
+
+    public init(port: UInt16, sessionToken: SessionToken, displayId: DisplayID, width: Int, height: Int, fps: Int, codec: VideoCodec = .h264) {
+        self.port = port
+        self.sessionToken = sessionToken
+        self.displayId = displayId
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.codec = codec
+    }
+}
+
 public struct DisplayInfo: Sendable, Codable, Equatable, Identifiable {
     public var id: DisplayID
     public var name: String

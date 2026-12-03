@@ -17,7 +17,8 @@ private let hover = ControlMessage.hover(HoverEvent(phase: .moved, position: .ze
 private let grab = ControlMessage.grab(GrabEvent(phase: .began, position: .zero, displayID: 1, timestamp: 1))
 private let move = ControlMessage.action(ActionCommand(action: .snapLeft, timestamp: 1))
 private let cast = ControlMessage.action(ActionCommand(action: .cast(toDisplay: 2), timestamp: 1))
-private let allCommands = [hover, grab, move, cast]
+private let keyframe = ControlMessage.requestKeyframe
+private let allCommands = [hover, grab, move, cast, keyframe]
 
 private let trusting: @Sendable (UUID) -> Bool = { $0 == knownID }
 
@@ -27,6 +28,7 @@ struct PeerAuthorizerTests {
     @Test func commandClassification() {
         for c in allCommands { #expect(c.isPadCommand) }
         #expect(!ControlMessage.themeChanged(.arcaneDark).isPadCommand)
+        #expect(!ControlMessage.videoOffer(VideoOffer(port: 1, sessionToken: .random(), displayId: 1, width: 2, height: 2, fps: 60)).isPadCommand)
         #expect(!hello(id: knownID).isPadCommand)
     }
 
@@ -48,7 +50,7 @@ struct PeerAuthorizerTests {
         #expect(!out.contains { if case .deliver = $0 { true } else { false } })
     }
 
-    @Test(arguments: [hover, grab, move, cast])
+    @Test(arguments: [hover, grab, move, cast, keyframe])
     func commandBeforeHelloIsDroppedAndDisconnects(command: ControlMessage) {
         var auth = PeerAuthorizer()
         let out = auth.receive(command, isTrusted: trusting)
@@ -56,7 +58,7 @@ struct PeerAuthorizerTests {
         #expect(!auth.isTrusted)
     }
 
-    @Test(arguments: [hover, grab, move, cast])
+    @Test(arguments: [hover, grab, move, cast, keyframe])
     func commandWhilePendingNeverDelivers(command: ControlMessage) {
         var auth = PeerAuthorizer()
         _ = auth.receive(hello(id: unknownID), isTrusted: trusting)
@@ -113,6 +115,9 @@ struct PeerAuthorizerTests {
         var auth = PeerAuthorizer()
         _ = auth.receive(hello(id: knownID), isTrusted: trusting)
         #expect(auth.receive(.themeChanged(.starlightFantasy), isTrusted: trusting) == [.dropped(.unexpectedMessage)])
+        // Pad 不能自己塞 videoOffer（那是 Mac 發給 Pad 的）
+        let offer = ControlMessage.videoOffer(VideoOffer(port: 1, sessionToken: .random(), displayId: 1, width: 2, height: 2, fps: 60))
+        #expect(auth.receive(offer, isTrusted: trusting) == [.dropped(.unexpectedMessage)])
         #expect(auth.receive(hello(id: unknownID), isTrusted: trusting) == [.dropped(.duplicateHello)])
         #expect(auth.isTrusted)
     }

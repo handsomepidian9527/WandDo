@@ -10,11 +10,15 @@ public enum ControlMessage: Sendable, Equatable {
     case grab(GrabEvent)
     case action(ActionCommand)
     case themeChanged(WandDoTheme)
+    /// Mac → Pad：核准後邀請連入 Video Channel。
+    case videoOffer(VideoOffer)
+    /// Pad → Mac：請求立刻輸出一個 IDR 關鍵幀（解碼錯誤、重新對齊時使用）。
+    case requestKeyframe
 }
 
 extension ControlMessage: Codable {
     private enum Kind: String, Codable {
-        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged
+        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged, videoOffer, requestKeyframe
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -38,6 +42,8 @@ extension ControlMessage: Codable {
         case .grab: self = .grab(try container.decode(GrabEvent.self, forKey: .payload))
         case .action: self = .action(try container.decode(ActionCommand.self, forKey: .payload))
         case .themeChanged: self = .themeChanged(try container.decode(WandDoTheme.self, forKey: .payload))
+        case .videoOffer: self = .videoOffer(try container.decode(VideoOffer.self, forKey: .payload))
+        case .requestKeyframe: self = .requestKeyframe
         }
     }
 
@@ -52,6 +58,8 @@ extension ControlMessage: Codable {
         case .grab(let v): try container.encode(Kind.grab, forKey: .type); try container.encode(v, forKey: .payload)
         case .action(let v): try container.encode(Kind.action, forKey: .type); try container.encode(v, forKey: .payload)
         case .themeChanged(let v): try container.encode(Kind.themeChanged, forKey: .type); try container.encode(v, forKey: .payload)
+        case .videoOffer(let v): try container.encode(Kind.videoOffer, forKey: .type); try container.encode(v, forKey: .payload)
+        case .requestKeyframe: try container.encode(Kind.requestKeyframe, forKey: .type)
         }
     }
 }

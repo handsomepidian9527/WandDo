@@ -45,7 +45,7 @@ struct SettingsView: View {
             )
             permissionRow(
                 title: "螢幕錄製（Screen Recording）",
-                detail: "Phase 3 串流副螢幕給 iPad 時必須；也能讓視窗標題顯示得更完整。",
+                detail: "把顯示器串流給 iPad 時必須；也能讓視窗標題顯示得更完整。授權後請結束並重新開啟 WandDo 才會生效。",
                 granted: model.isScreenCaptureGranted,
                 primaryTitle: "要求授權",
                 primary: { Permissions.requestScreenCapture() },
@@ -58,6 +58,9 @@ struct SettingsView: View {
                 Button("打開系統設定") { Permissions.openSystemSettings(.localNetwork) }
                     .accessibilityLabel("打開本地網路隱私設定")
             }
+            Text("串流狀態：\(model.streamStatus)")
+                .font(.callout)
+                .foregroundStyle(WandDoSettingsColors.primaryColor)
             Text("提示：以不同簽章重新建置後，系統會把它當成另一個 App，輔助使用需要重新勾選。")
                 .font(.caption)
                 .foregroundStyle(WandDoSettingsColors.secondaryColor)
