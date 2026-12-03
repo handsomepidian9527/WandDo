@@ -1,0 +1,68 @@
+import Foundation
+
+/// Control Channel 上的所有訊息。線上格式：`{"type": "...", "payload": {...}}`。
+public enum ControlMessage: Sendable, Equatable {
+    case hello(Handshake)
+    case helloAck(HandshakeAck)
+    case displaySnapshot(DisplaySnapshot)
+    case windowSnapshot(WindowSnapshot)
+    case hover(HoverEvent)
+    case grab(GrabEvent)
+    case action(ActionCommand)
+    case themeChanged(WandDoTheme)
+}
+
+extension ControlMessage: Codable {
+    private enum Kind: String, Codable {
+        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, payload
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawType = try container.decode(String.self, forKey: .type)
+        guard let kind = Kind(rawValue: rawType) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: container, debugDescription: "未知的訊息類型：\(rawType)"
+            )
+        }
+        switch kind {
+        case .hello: self = .hello(try container.decode(Handshake.self, forKey: .payload))
+        case .helloAck: self = .helloAck(try container.decode(HandshakeAck.self, forKey: .payload))
+        case .displaySnapshot: self = .displaySnapshot(try container.decode(DisplaySnapshot.self, forKey: .payload))
+        case .windowSnapshot: self = .windowSnapshot(try container.decode(WindowSnapshot.self, forKey: .payload))
+        case .hover: self = .hover(try container.decode(HoverEvent.self, forKey: .payload))
+        case .grab: self = .grab(try container.decode(GrabEvent.self, forKey: .payload))
+        case .action: self = .action(try container.decode(ActionCommand.self, forKey: .payload))
+        case .themeChanged: self = .themeChanged(try container.decode(WandDoTheme.self, forKey: .payload))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .hello(let v): try container.encode(Kind.hello, forKey: .type); try container.encode(v, forKey: .payload)
+        case .helloAck(let v): try container.encode(Kind.helloAck, forKey: .type); try container.encode(v, forKey: .payload)
+        case .displaySnapshot(let v): try container.encode(Kind.displaySnapshot, forKey: .type); try container.encode(v, forKey: .payload)
+        case .windowSnapshot(let v): try container.encode(Kind.windowSnapshot, forKey: .type); try container.encode(v, forKey: .payload)
+        case .hover(let v): try container.encode(Kind.hover, forKey: .type); try container.encode(v, forKey: .payload)
+        case .grab(let v): try container.encode(Kind.grab, forKey: .type); try container.encode(v, forKey: .payload)
+        case .action(let v): try container.encode(Kind.action, forKey: .type); try container.encode(v, forKey: .payload)
+        case .themeChanged(let v): try container.encode(Kind.themeChanged, forKey: .type); try container.encode(v, forKey: .payload)
+        }
+    }
+}
+
+/// `ControlMessage` ⇄ JSON `Data`。
+public enum ControlMessageCoder {
+    public static func encode(_ message: ControlMessage) throws -> Data {
+        try JSONEncoder().encode(message)
+    }
+
+    public static func decode(_ data: Data) throws -> ControlMessage {
+        try JSONDecoder().decode(ControlMessage.self, from: data)
+    }
+}

@@ -1,0 +1,179 @@
+import CoreGraphics
+import Foundation
+import Network
+import Testing
+@testable import WandDoCore
+
+@Suite("ControlMessage")
+struct ControlMessageTests {
+
+    private static let display = DisplayInfo(
+        id: 5, name: "BetterDisplay 虛擬螢幕",
+        bounds: CGRect(x: -1180, y: -100, width: 1180, height: 820),
+        visibleBounds: CGRect(x: -1180, y: -75, width: 1180, height: 795),
+        backingScale: 2, isPrimary: false)
+
+    static let samples: [ControlMessage] = [
+        .hello(Handshake(role: .pad, deviceName: "iPad Pro", appVersion: "0.1.0", supportedCodecs: [.hevc, .h264])),
+        .helloAck(HandshakeAck(accepted: true, theme: .starlightFantasy, streamedDisplayID: 5, codec: .h264)),
+        .helloAck(HandshakeAck(accepted: false, reason: "版本不符", theme: .arcaneDark)),
+        .displaySnapshot(DisplaySnapshot(sequence: 3, displays: [display], streamedDisplayID: 5)),
+        .windowSnapshot(WindowSnapshot(sequence: 9, windows: [
+            WindowInfo(id: 42, pid: 321, ownerName: "Safari", title: "WandDo", frame: CGRect(x: 10, y: 20, width: 800, height: 600), displayID: 5),
+        ])),
+        .hover(HoverEvent(phase: .moved, position: CGPoint(x: -500, y: 20), displayID: 5, hoverDistance: 0.4, timestamp: 12.5)),
+        .grab(GrabEvent(phase: .began, position: CGPoint(x: 1, y: 2), displayID: 5, windowID: 42, timestamp: 13)),
+        .action(ActionCommand(action: .cast(toDisplay: 1), windowID: 42, timestamp: 14)),
+        .action(ActionCommand(action: .snapLeft, timestamp: 15)),
+        .themeChanged(.starlightFantasy),
+    ]
+
+    @Test(arguments: samples)
+    func jsonRoundTrip(message: ControlMessage) throws {
+        let data = try ControlMessageCoder.encode(message)
+        #expect(try ControlMessageCoder.decode(data) == message)
+    }
+
+    @Test func wireFormatUsesTypeAndPayload() throws {
+        let data = try ControlMessageCoder.encode(.themeChanged(.arcaneDark))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["type"] as? String == "themeChanged")
+        #expect(object["payload"] as? String == "arcaneDark")
+    }
+
+    @Test func unknownTypeFailsToDecode() {
+        let json = Data(#"{"type":"teleport","payload":{}}"#.utf8)
+        #expect(throws: DecodingError.self) { try ControlMessageCoder.decode(json) }
+    }
+
+    @Test func unknownThemeFailsToDecode() {
+        let json = Data(#"{"type":"themeChanged","payload":"neon"}"#.utf8)
+        #expect(throws: DecodingError.self) { try ControlMessageCoder.decode(json) }
+    }
+}
+
+@Suite("LengthPrefixCodec")
+struct LengthPrefixCodecTests {
+
+    @Test func headerIsBigEndian() throws {
+        let h = try LengthPrefixCodec.header(forPayloadLength: 0x0102_0304 & 0x00FF_FFFF)
+        #expect(Array(h) == [0x00, 0x02, 0x03, 0x04])
+        #expect(Array(try LengthPrefixCodec.header(forPayloadLength: 5)) == [0, 0, 0, 5])
+    }
+
+    @Test func rejectsZeroAndOversizedLengths() {
+        #expect(throws: LengthPrefixError.self) { try LengthPrefixCodec.header(forPayloadLength: 0) }
+        #expect(throws: LengthPrefixError.self) { try LengthPrefixCodec.header(forPayloadLength: LengthPrefixCodec.maxPayloadLength + 1) }
+        #expect(throws: LengthPrefixError.self) { try LengthPrefixCodec.encode(Data()) }
+        #expect((try? LengthPrefixCodec.header(forPayloadLength: LengthPrefixCodec.maxPayloadLength)) != nil)
+    }
+
+    @Test func decoderHandlesSplitAndCoalescedChunks() throws {
+        let a = Data("hello".utf8), b = Data("魔法光球".utf8), c = Data("x".utf8)
+        let stream = try [a, b, c].reduce(into: Data()) { $0.append(try LengthPrefixCodec.encode($1)) }
+
+        // 一次全給
+        var whole = LengthPrefixDecoder()
+        #expect(try whole.append(stream) == [a, b, c])
+
+        // 逐位元組餵入
+        var bytewise = LengthPrefixDecoder()
+        var out: [Data] = []
+        for byte in stream { out += try bytewise.append(Data([byte])) }
+        #expect(out == [a, b, c])
+
+        // 不規則切分
+        var uneven = LengthPrefixDecoder()
+        var out2: [Data] = []
+        for range in [0..<3, 3..<9, 9..<(stream.count - 1), (stream.count - 1)..<stream.count] {
+            out2 += try uneven.append(stream.subdata(in: range))
+        }
+        #expect(out2 == [a, b, c])
+    }
+
+    @Test func decoderThrowsOnInvalidHeader() {
+        var decoder = LengthPrefixDecoder()
+        #expect(throws: LengthPrefixError.self) { try decoder.append(Data([0, 0, 0, 0])) }
+        var huge = LengthPrefixDecoder()
+        #expect(throws: LengthPrefixError.self) { try huge.append(Data([0xFF, 0xFF, 0xFF, 0xFF])) }
+    }
+
+    @Test func decoderWaitsForIncompletePayload() throws {
+        var decoder = LengthPrefixDecoder()
+        let framed = try LengthPrefixCodec.encode(Data("abcdef".utf8))
+        #expect(try decoder.append(framed.prefix(6)).isEmpty)
+        #expect(try decoder.append(framed.dropFirst(6)) == [Data("abcdef".utf8)])
+    }
+}
+
+@Suite("NWProtocolFramer 迴圈測試", .serialized)
+struct FramerLoopbackTests {
+
+    @Test func parametersEnableLowLatencyAndPeerToPeer() {
+        let p = WandDoNetwork.controlParameters()
+        #expect(p.includePeerToPeer)
+        #expect(p.defaultProtocolStack.applicationProtocols.contains { $0 is NWProtocolFramer.Options })
+        #expect(WandDoNetwork.videoParameters().includePeerToPeer)
+        #expect(!WandDoNetwork.videoParameters().defaultProtocolStack.applicationProtocols.contains { $0 is NWProtocolFramer.Options })
+        let tcp = p.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options
+        #expect(tcp?.noDelay == true)
+    }
+
+    @Test func messagesSurviveRealFramerOverLoopback() async throws {
+        let expected = ControlMessageTests.samples
+        let queue = DispatchQueue(label: "wanddo.test.framer")
+
+        let listener = try NWListener(using: WandDoNetwork.controlParameters(), on: .any)
+        let (received, receivedContinuation) = AsyncStream<ControlMessage>.makeStream()
+        let (ports, portContinuation) = AsyncStream<NWEndpoint.Port>.makeStream()
+
+        listener.stateUpdateHandler = { state in
+            if case .ready = state, let port = listener.port { portContinuation.yield(port) }
+        }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            @Sendable func loop() {
+                connection.receiveControlMessage { result in
+                    switch result {
+                    case .success(let message):
+                        receivedContinuation.yield(message)
+                        loop()
+                    case .failure:
+                        receivedContinuation.finish()
+                    }
+                }
+            }
+            loop()
+        }
+        listener.start(queue: queue)
+        defer { listener.cancel() }
+
+        var port: NWEndpoint.Port?
+        for await p in ports { port = p; break }
+        let target = try #require(port)
+
+        let client = NWConnection(host: "127.0.0.1", port: target, using: WandDoNetwork.controlParameters())
+        client.start(queue: queue)
+        defer { client.cancel() }
+        for message in expected { client.sendControl(message) }
+
+        let got = try await withThrowingTaskGroup(of: [ControlMessage].self) { group in
+            group.addTask {
+                var items: [ControlMessage] = []
+                for await m in received {
+                    items.append(m)
+                    if items.count == expected.count { break }
+                }
+                return items
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(10))
+                throw CancellationError()
+            }
+            let first = try await group.next() ?? []
+            group.cancelAll()
+            return first
+        }
+        #expect(got == expected)
+    }
+}

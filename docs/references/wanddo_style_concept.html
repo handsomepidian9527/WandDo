@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes pulseRing {
+      0% { transform: scale(0.85); opacity: 0.85; }
+      70% { transform: scale(1.45); opacity: 0; }
+      100% { transform: scale(1.45); opacity: 0; }
+    }
+    @keyframes orbFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-3px); }
+    }
+    @keyframes pencilFloat {
+      0%, 100% { transform: translate(0px, 0px) rotate(0deg); }
+      50% { transform: translate(0px, -4px) rotate(-0.6deg); }
+    }
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -48; }
+    }
+    @keyframes runeSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .pulse-ring-1 {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: pulseRing 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+    .pulse-ring-2 {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: pulseRing 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) 0.7s infinite;
+    }
+    .orb-float {
+      animation: orbFloat 3.2s ease-in-out infinite;
+    }
+    .pencil-float {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: pencilFloat 3.4s ease-in-out infinite;
+    }
+    .arc-flow {
+      stroke-dasharray: 8 8;
+      animation: dashFlow 1.6s linear infinite;
+    }
+    .rune-spin {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: runeSpin 18s linear infinite;
+    }
+    .style-btn {
+      transition: all 180ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-1 space-y-2.5 min-w-0">
+    <!-- Single compact control row -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="text-[var(--muted-foreground)] mr-1">畫風預覽</span>
+        <button type="button" data-style="arcane-dark" class="style-btn px-2.5 py-1 rounded-md border border-[var(--card-border)] font-medium">微魔法深空</button>
+        <button type="button" data-style="apple-light" class="style-btn px-2.5 py-1 rounded-md border border-[var(--card-border)] font-medium">極簡蘋果白</button>
+        <button type="button" data-style="starlight" class="style-btn px-2.5 py-1 rounded-md border border-[var(--card-border)] font-medium">星辰奇幻</button>
+      </div>
+      <span id="style-hint" class="text-[var(--muted-foreground)]">游標移入右側平板區可預覽光球瞄準</span>
+    </div>
+
+    <!-- Main Hero Concept SVG (16:9 compact aspect, <= 360px height) -->
+    <div class="w-full rounded-xl overflow-hidden border border-[var(--card-border)]">
+      <svg id="scene" viewBox="0 0 800 360" class="w-full h-auto block select-none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="WandDo Route A Concept Illustration">
+        <defs>
+          <!-- Backdrop gradient -->
+          <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop id="bgStop1" offset="0%" stop-color="#070B16" />
+            <stop id="bgStop2" offset="55%" stop-color="#0E1528" />
+            <stop id="bgStop3" offset="100%" stop-color="#131936" />
+          </linearGradient>
+
+          <!-- Desk surface gradient -->
+          <linearGradient id="deskGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop id="deskStop1" offset="0%" stop-color="#111827" />
+            <stop id="deskStop2" offset="100%" stop-color="#0B101D" />
+          </linearGradient>
+
+          <!-- MacBook screen wallpaper -->
+          <linearGradient id="macWall" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop id="wallStop1" offset="0%" stop-color="#111B33" />
+            <stop id="wallStop2" offset="55%" stop-color="#1B2244" />
+            <stop id="wallStop3" offset="100%" stop-color="#22193E" />
+          </linearGradient>
+
+          <!-- Extended iPad wallpaper (matching extended space) -->
+          <linearGradient id="padWall" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop id="padStop1" offset="0%" stop-color="#15203B" />
+            <stop id="padStop2" offset="100%" stop-color="#241B42" />
+          </linearGradient>
+
+          <!-- Hardware body -->
+          <linearGradient id="chassisGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop id="chStop1" offset="0%" stop-color="#2B3345" />
+            <stop id="chStop2" offset="100%" stop-color="#181D29" />
+          </linearGradient>
+
+          <!-- Magic Orb radial glow -->
+          <radialGradient id="orbCore" cx="38%" cy="32%" r="65%">
+            <stop id="orbStop1" offset="0%" stop-color="#E0F7FF" stop-opacity="0.95" />
+            <stop id="orbStop2" offset="38%" stop-color="#38BDF8" stop-opacity="0.82" />
+            <stop id="orbStop3" offset="78%" stop-color="#8B5CF6" stop-opacity="0.65" />
+            <stop id="orbStop4" offset="100%" stop-color="#6366F1" stop-opacity="0" />
+          </radialGradient>
+
+          <!-- Ambient halo -->
+          <radialGradient id="ambientGlow" cx="50%" cy="50%" r="50%">
+            <stop id="ambStop1" offset="0%" stop-color="#38BDF8" stop-opacity="0.22" />
+            <stop id="ambStop2" offset="60%" stop-color="#8B5CF6" stop-opacity="0.10" />
+            <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0" />
+          </radialGradient>
+
+          <!-- Cast arc gradient -->
+          <linearGradient id="arcGrad" x1="100%" y1="100%" x2="0%" y2="0%">
+            <stop id="arcStop1" offset="0%" stop-color="#38BDF8" />
+            <stop id="arcStop2" offset="50%" stop-color="#A78BFA" />
+            <stop id="arcStop3" offset="100%" stop-color="#67E8F9" />
+          </linearGradient>
+
+          <!-- Apple Pencil body -->
+          <linearGradient id="pencilGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#CBD5E1" />
+            <stop offset="45%" stop-color="#F8FAFC" />
+            <stop offset="100%" stop-color="#94A3B8" />
+          </linearGradient>
+
+          <!-- Soft glow filter -->
+          <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+
+          <filter id="strongGlow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="9" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+
+          <!-- Clip paths -->
+          <clipPath id="macScreenClip">
+            <rect x="74" y="42" width="328" height="196" rx="6" />
+          </clipPath>
+          <clipPath id="padScreenClip">
+            <polygon points="444,174 714,154 756,312 466,336" />
+          </clipPath>
+        </defs>
+
+        <!-- Studio Backdrop -->
+        <rect width="800" height="360" fill="url(#bgGrad)" />
+
+        <!-- Subtle studio ambient light pools -->
+        <ellipse id="pool1" cx="240" cy="145" rx="220" ry="130" fill="url(#ambientGlow)" />
+        <ellipse id="pool2" cx="600" cy="240" rx="200" ry="110" fill="url(#ambientGlow)" />
+
+        <!-- Starfield layer (visible mainly in Starlight preset) -->
+        <g id="starsLayer" opacity="0.18">
+          <circle cx="95" cy="28" r="1.2" fill="#FDE68A" />
+          <circle cx="430" cy="36" r="1.5" fill="#C4B5FD" />
+          <circle cx="710" cy="48" r="1.4" fill="#A5F3FC" />
+          <circle cx="640" cy="86" r="1.0" fill="#FDE68A" />
+          <circle cx="495" cy="72" r="1.2" fill="#E0E7FF" />
+          <circle cx="760" cy="115" r="1.3" fill="#C4B5FD" />
+        </g>
+
+        <!-- Perspective Desk Surface -->
+        <polygon points="0,248 800,192 800,360 0,360" fill="url(#deskGrad)" />
+        <line id="deskEdge" x1="0" y1="248" x2="800" y2="192" stroke="#334155" stroke-opacity="0.45" stroke-width="1" />
+
+        <!-- ================= MACBOOK PRO (Left / Main Display) ================= -->
+        <g id="macbook">
+          <!-- Shadow -->
+          <ellipse cx="238" cy="296" rx="195" ry="20" fill="#000000" opacity="0.42" />
+
+          <!-- Display Lid Frame -->
+          <rect x="64" y="32" width="348" height="214" rx="12" fill="url(#chassisGrad)" stroke="#475569" stroke-opacity="0.55" stroke-width="1.2" />
+          <!-- Inner Black Bezel -->
+          <rect x="70" y="38" width="336" height="202" rx="8" fill="#090D16" />
+
+          <!-- Mac Screen Content -->
+          <g clip-path="url(#macScreenClip)">
+            <rect x="74" y="42" width="328" height="196" fill="url(#macWall)" />
+            <!-- Abstract ambient wallpaper waves -->
+            <path d="M74,175 Q175,130 270,175 T402,155 L402,238 L74,238 Z" fill="#38BDF8" fill-opacity="0.09" />
+            <path d="M74,195 Q210,155 310,195 T402,180 L402,238 L74,238 Z" fill="#8B5CF6" fill-opacity="0.11" />
+
+            <!-- macOS MenuBar -->
+            <rect x="74" y="42" width="328" height="14" fill="#0B1020" fill-opacity="0.58" />
+            <circle cx="84" cy="49" r="2.2" fill="#E2E8F0" fill-opacity="0.85" />
+            <!-- MenuBar Wand Icon (WandDo active indicator) -->
+            <g transform="translate(368, 44)">
+              <circle cx="6" cy="5" r="7" fill="#38BDF8" fill-opacity="0.22" filter="url(#softGlow)" />
+              <line x1="2.5" y1="8.5" x2="8.5" y2="2.5" stroke="#67E8F9" stroke-width="1.5" stroke-linecap="round" />
+              <circle cx="9.5" cy="1.8" r="1" fill="#FDE68A" />
+            </g>
+
+            <!-- Background Mac Window (Code/Notes) -->
+            <g opacity="0.72">
+              <rect x="90" y="68" width="154" height="114" rx="7" fill="#0F172A" fill-opacity="0.86" stroke="#64748B" stroke-opacity="0.35" stroke-width="1" />
+              <circle cx="100" cy="77" r="2.3" fill="#EF4444" fill-opacity="0.75" />
+              <circle cx="108" cy="77" r="2.3" fill="#F59E0B" fill-opacity="0.75" />
+              <circle cx="116" cy="77" r="2.3" fill="#10B981" fill-opacity="0.75" />
+              <rect x="100" y="90" width="84" height="5" rx="2.5" fill="#94A3B8" fill-opacity="0.28" />
+              <rect x="100" y="102" width="122" height="5" rx="2.5" fill="#64748B" fill-opacity="0.24" />
+              <rect x="100" y="114" width="102" height="5" rx="2.5" fill="#64748B" fill-opacity="0.24" />
+              <rect x="100" y="130" width="66" height="36" rx="4" fill="#38BDF8" fill-opacity="0.12" />
+            </g>
+
+            <!-- Destination Ghost Window Preview (Receiving thrown window from iPad!) -->
+            <g id="ghostLanding">
+              <rect x="218" y="76" width="166" height="118" rx="8" fill="#38BDF8" fill-opacity="0.12" stroke="#67E8F9" stroke-width="1.6" stroke-dasharray="5 4" filter="url(#softGlow)" />
+              <rect x="228" y="86" width="44" height="5" rx="2.5" fill="#A5F3FC" fill-opacity="0.65" />
+              <rect x="228" y="100" width="144" height="78" rx="5" fill="#8B5CF6" fill-opacity="0.14" />
+            </g>
+
+            <!-- macOS Dock -->
+            <rect x="166" y="220" width="144" height="13" rx="6" fill="#0F172A" fill-opacity="0.62" stroke="#94A3B8" stroke-opacity="0.25" stroke-width="0.8" />
+            <g fill="#CBD5E1" fill-opacity="0.55">
+              <rect x="176" y="223" width="7" height="7" rx="2" />
+              <rect x="190" y="223" width="7" height="7" rx="2" />
+              <rect x="204" y="223" width="7" height="7" rx="2" />
+              <rect x="218" y="223" width="7" height="7" rx="2" fill="#38BDF8" fill-opacity="0.9" />
+              <rect x="232" y="223" width="7" height="7" rx="2" />
+              <rect x="246" y="223" width="7" height="7" rx="2" />
+              <rect x="260" y="223" width="7" height="7" rx="2" />
+              <rect x="274" y="223" width="7" height="7" rx="2" />
+              <rect x="288" y="223" width="7" height="7" rx="2" />
+            </g>
+          </g>
+
+          <!-- MacBook Keyboard Base (Perspective Trapezoid) -->
+          <polygon points="62,246 414,246 446,294 30,294" fill="url(#chassisGrad)" stroke="#475569" stroke-opacity="0.55" stroke-width="1.2" />
+          <polygon points="84,252 392,252 406,274 70,274" fill="#0B0F1A" fill-opacity="0.85" />
+          <!-- Trackpad -->
+          <polygon points="188,278 288,278 294,290 182,290" fill="#1E2536" stroke="#475569" stroke-opacity="0.4" stroke-width="0.8" />
+        </g>
+
+        <!-- ================= IPAD PRO (Right / Extended macOS Display) ================= -->
+        <g id="ipad">
+          <!-- Shadow -->
+          <polygon points="434,174 726,152 772,324 456,350" fill="#000000" opacity="0.45" />
+          <!-- Aluminum Frame -->
+          <polygon points="436,166 722,145 768,318 458,344" fill="url(#chassisGrad)" stroke="#64748B" stroke-opacity="0.65" stroke-width="1.3" />
+          <!-- Black Bezel -->
+          <polygon points="440,170 718,149 762,315 462,340" fill="#070A12" />
+
+          <!-- Extended macOS Desktop inside iPad Screen -->
+          <g clip-path="url(#padScreenClip)">
+            <polygon points="444,174 714,154 756,312 466,336" fill="url(#padWall)" />
+            <!-- Seamless extended wallpaper glow -->
+            <ellipse cx="595" cy="246" rx="140" ry="70" fill="#8B5CF6" fill-opacity="0.14" />
+
+            <!-- Extended macOS Menu Bar at top edge of iPad -->
+            <polygon points="444,174 714,154 717,165 447,185" fill="#090E1C" fill-opacity="0.65" />
+
+            <!-- Secondary unfocused window on extended display -->
+            <g opacity="0.72" transform="matrix(0.996, -0.073, 0.25, 0.968, 456, 198)">
+              <rect x="0" y="0" width="110" height="86" rx="6" fill="#0F172A" fill-opacity="0.84" stroke="#64748B" stroke-opacity="0.4" stroke-width="1" />
+              <circle cx="10" cy="9" r="2.2" fill="#64748B" />
+              <circle cx="18" cy="9" r="2.2" fill="#64748B" />
+              <rect x="10" y="20" width="66" height="5" rx="2.5" fill="#94A3B8" fill-opacity="0.32" />
+              <rect x="10" y="31" width="84" height="5" rx="2.5" fill="#64748B" fill-opacity="0.25" />
+            </g>
+
+            <!-- TARGETED HIGHLIGHTED WINDOW (Being aimed & grabbed!) -->
+            <g id="targetWindow" transform="matrix(0.996, -0.073, 0.25, 0.968, 534, 196)">
+              <!-- Luminous Glow Border -->
+              <rect id="winGlow" x="-2" y="-2" width="144" height="106" rx="9" fill="none" stroke="#38BDF8" stroke-width="2.6" filter="url(#softGlow)" />
+              <rect x="0" y="0" width="140" height="102" rx="7" fill="#131C33" fill-opacity="0.92" stroke="#A78BFA" stroke-opacity="0.75" stroke-width="1.2" />
+              <!-- Window Traffic Lights -->
+              <circle cx="11" cy="10" r="2.6" fill="#FB7185" />
+              <circle cx="20" cy="10" r="2.6" fill="#FBBF24" />
+              <circle cx="29" cy="10" r="2.6" fill="#34D399" />
+              <!-- Mock UI Content -->
+              <rect x="12" y="24" width="76" height="6" rx="3" fill="#E2E8F0" fill-opacity="0.48" />
+              <rect x="12" y="37" width="116" height="44" rx="5" fill="#38BDF8" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.3" stroke-width="0.8" />
+              <rect x="12" y="88" width="54" height="5" rx="2.5" fill="#A78BFA" fill-opacity="0.45" />
+            </g>
+
+            <!-- Interactive Magic Orb (Eye-Tracking / AssistiveTouch style pointer) -->
+            <g id="magicOrbGroup" transform="translate(612, 232)">
+              <g class="orb-float">
+                <!-- Optional subtle arcane rune ring (stronger in Starlight) -->
+                <g id="orbRune" opacity="0.25" class="rune-spin">
+                  <circle cx="0" cy="0" r="23" fill="none" stroke="#C4B5FD" stroke-width="1" stroke-dasharray="3 5" />
+                </g>
+                <!-- Concentric Eye-tracking halo -->
+                <circle id="orbHalo" cx="0" cy="0" r="18" fill="none" stroke="#67E8F9" stroke-opacity="0.72" stroke-width="1.3" filter="url(#softGlow)" />
+                <!-- Glassmorphic Sphere -->
+                <circle cx="0" cy="0" r="13" fill="url(#orbCore)" filter="url(#softGlow)" />
+                <ellipse cx="-3.5" cy="-4" rx="4.5" ry="2.4" transform="rotate(-25 -3.5 -4)" fill="#FFFFFF" fill-opacity="0.72" />
+              </g>
+            </g>
+
+            <!-- Interactive Hit Area for live pointer demo -->
+            <polygon id="padHitZone" points="444,174 714,154 756,312 466,336" fill="transparent" class="cursor-crosshair" />
+          </g>
+        </g>
+
+        <!-- ================= CROSS-SCREEN LUMINOUS CAST ARC ================= -->
+        <g id="castArc">
+          <!-- Soft underlying beam -->
+          <path id="arcBeam" d="M 608,218 C 565,86 410,66 308,118" fill="none" stroke="url(#arcGrad)" stroke-width="5" stroke-opacity="0.24" stroke-linecap="round" filter="url(#strongGlow)" />
+          <!-- Flowing luminous dashed trail -->
+          <path id="arcTrail" class="arc-flow" d="M 608,218 C 565,86 410,66 308,118" fill="none" stroke="url(#arcGrad)" stroke-width="2" stroke-linecap="round" filter="url(#softGlow)" />
+          <!-- Starlight particles along arc -->
+          <circle cx="548" cy="144" r="2.2" fill="#A5F3FC" filter="url(#softGlow)" />
+          <circle cx="482" cy="100" r="2.8" fill="#C4B5FD" filter="url(#softGlow)" />
+          <circle cx="402" cy="92" r="2.0" fill="#67E8F9" filter="url(#softGlow)" />
+          <circle cx="342" cy="104" r="2.5" fill="#FDE68A" opacity="0.85" filter="url(#softGlow)" />
+        </g>
+
+        <!-- ================= APPLE PENCIL PRO (Hovering ~1cm above iPad) ================= -->
+        <g id="pencilGroup" class="pencil-float" transform="translate(612, 148)">
+          <!-- Hover projection shadow/glow dot on glass below -->
+          <ellipse cx="14" cy="84" rx="11" ry="5" fill="#38BDF8" fill-opacity="0.28" filter="url(#softGlow)" />
+
+          <!-- Squeeze Haptic Ripple Rings around Pencil Barrel -->
+          <g transform="translate(36, 18)">
+            <circle cx="0" cy="0" r="18" fill="none" stroke="#67E8F9" stroke-width="1.4" class="pulse-ring-1" />
+            <circle cx="0" cy="0" r="18" fill="none" stroke="#A78BFA" stroke-width="1.2" class="pulse-ring-2" />
+          </g>
+
+          <!-- Angled Apple Pencil Pro -->
+          <g transform="rotate(22 14 70)">
+            <!-- Pencil Tip -->
+            <polygon points="10,56 18,56 14,70" fill="#E2E8F0" />
+            <polygon points="12.5,64.5 15.5,64.5 14,70" fill="#94A3B8" />
+            <!-- Pencil Body -->
+            <rect x="9.5" y="-56" width="9" height="112" rx="3" fill="url(#pencilGrad)" stroke="#64748B" stroke-opacity="0.35" stroke-width="0.6" />
+            <!-- Subtle Squeeze Grip Highlight -->
+            <rect x="9.5" y="16" width="9" height="18" fill="#38BDF8" fill-opacity="0.22" />
+            <!-- Rounded Cap -->
+            <path d="M9.5,-56 A4.5,4.5 0 0,1 18.5,-56 Z" fill="#F1F5F9" />
+          </g>
+        </g>
+
+        <!-- Tiny subtle 12px corner tag (clean & non-intrusive) -->
+        <text id="badgeLabel" x="18" y="344" font-size="12" fill="#94A3B8" fill-opacity="0.72" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">WandDo · Extended Display + Magic Orb</text>
+      </svg>
+    </div>
+  </div>
+
+  <script>
+    const presets = {
+      'arcane-dark': {
+        bg: ['#070B16', '#0E1528', '#131936'],
+        desk: ['#111827', '#0B101D'],
+        deskEdge: '#334155',
+        macWall: ['#111B33', '#1B2244', '#22193E'],
+        padWall: ['#15203B', '#241B42'],
+        chassis: ['#2B3345', '#181D29'],
+        orb: ['#E0F7FF', '#38BDF8', '#8B5CF6', '#6366F1'],
+        orbHalo: '#67E8F9',
+        winGlow: '#38BDF8',
+        arc: ['#38BDF8', '#A78BFA', '#67E8F9'],
+        amb: ['#38BDF8', '#8B5CF6'],
+        starsOpacity: '0.18',
+        runeOpacity: '0.25',
+        badgeFill: '#94A3B8'
+      },
+      'apple-light': {
+        bg: ['#E2E8F0', '#F1F5F9', '#E0E7FF'],
+        desk: ['#CBD5E1', '#E2E8F0'],
+        deskEdge: '#94A3B8',
+        macWall: ['#38BDF8', '#60A5FA', '#A78BFA'],
+        padWall: ['#60A5FA', '#818CF8'],
+        chassis: ['#E2E8F0', '#94A3B8'],
+        orb: ['#FFFFFF', '#0EA5E9', '#6366F1', '#3B82F6'],
+        orbHalo: '#0284C7',
+        winGlow: '#0284C7',
+        arc: ['#0284C7', '#6366F1', '#38BDF8'],
+        amb: ['#0EA5E9', '#6366F1'],
+        starsOpacity: '0.0',
+        runeOpacity: '0.0',
+        badgeFill: '#475569'
+      },
+      'starlight': {
+        bg: ['#090617', '#160E33', '#231347'],
+        desk: ['#130D29', '#0B071B'],
+        deskEdge: '#4C1D95',
+        macWall: ['#171033', '#2B1854', '#3B1B63'],
+        padWall: ['#1E1442', '#3B1B63'],
+        chassis: ['#2E294E', '#18152E'],
+        orb: ['#FEF3C7', '#FBBF24', '#A855F7', '#7C3AED'],
+        orbHalo: '#FDE68A',
+        winGlow: '#FBBF24',
+        arc: ['#FBBF24', '#C084FC', '#FDE68A'],
+        amb: ['#F59E0B', '#A855F7'],
+        starsOpacity: '0.78',
+        runeOpacity: '0.85',
+        badgeFill: '#DDD6FE'
+      }
+    };
+
+    const setStop = (id, color) => document.getElementById(id).setAttribute('stop-color', color);
+
+    function applyPreset(key) {
+      const p = presets[key];
+      if (!p) return;
+
+      setStop('bgStop1', p.bg[0]);
+      setStop('bgStop2', p.bg[1]);
+      setStop('bgStop3', p.bg[2]);
+
+      setStop('deskStop1', p.desk[0]);
+      setStop('deskStop2', p.desk[1]);
+      document.getElementById('deskEdge').setAttribute('stroke', p.deskEdge);
+
+      setStop('wallStop1', p.macWall[0]);
+      setStop('wallStop2', p.macWall[1]);
+      setStop('wallStop3', p.macWall[2]);
+
+      setStop('padStop1', p.padWall[0]);
+      setStop('padStop2', p.padWall[1]);
+
+      setStop('chStop1', p.chassis[0]);
+      setStop('chStop2', p.chassis[1]);
+
+      setStop('orbStop1', p.orb[0]);
+      setStop('orbStop2', p.orb[1]);
+      setStop('orbStop3', p.orb[2]);
+      setStop('orbStop4', p.orb[3]);
+
+      document.getElementById('orbHalo').setAttribute('stroke', p.orbHalo);
+      document.getElementById('winGlow').setAttribute('stroke', p.winGlow);
+
+      setStop('arcStop1', p.arc[0]);
+      setStop('arcStop2', p.arc[1]);
+      setStop('arcStop3', p.arc[2]);
+
+      setStop('ambStop1', p.amb[0]);
+      setStop('ambStop2', p.amb[1]);
+
+      document.getElementById('starsLayer').setAttribute('opacity', p.starsOpacity);
+      document.getElementById('orbRune').setAttribute('opacity', p.runeOpacity);
+      document.getElementById('badgeLabel').setAttribute('fill', p.badgeFill);
+
+      document.querySelectorAll('.style-btn').forEach(btn => {
+        const active = btn.dataset.style === key;
+        if (active) {
+          btn.style.background = 'var(--primary)';
+          btn.style.color = 'var(--primary-foreground)';
+          btn.style.borderColor = 'var(--primary)';
+        } else {
+          btn.style.background = 'transparent';
+          btn.style.color = 'var(--foreground)';
+          btn.style.borderColor = 'var(--card-border)';
+        }
+      });
+    }
+
+    document.querySelectorAll('.style-btn').forEach(btn => {
+      btn.addEventListener('click', () => applyPreset(btn.dataset.style));
+    });
+
+    // Subtle interactive Magic Orb follow inside iPad screen
+    const svg = document.getElementById('scene');
+    const hitZone = document.getElementById('padHitZone');
+    const orbGroup = document.getElementById('magicOrbGroup');
+
+    hitZone.addEventListener('mousemove', (e) => {
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      const loc = pt.matrixTransform(svg.getScreenCTM().inverse());
+      const cx = Math.max(475, Math.min(720, loc.x));
+      const cy = Math.max(185, Math.min(310, loc.y));
+      orbGroup.setAttribute('transform', `translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`);
+    });
+
+    hitZone.addEventListener('mouseleave', () => {
+      orbGroup.setAttribute('transform', 'translate(612, 232)');
+    });
+
+    applyPreset('arcane-dark');
+  </script>
+</body>
+</html>

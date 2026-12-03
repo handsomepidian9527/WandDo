@@ -1,0 +1,224 @@
+import CoreGraphics
+import Foundation
+
+// 所有座標一律是 Quartz 全域左上角原點的點座標（Points），可為負值。
+
+public typealias DisplayID = UInt32  // CGDirectDisplayID
+public typealias WindowID = UInt32   // CGWindowID
+
+public enum PeerRole: String, Sendable, Codable, Equatable {
+    case mac
+    case pad
+}
+
+public enum VideoCodec: String, Sendable, Codable, Equatable {
+    case h264
+    case hevc
+}
+
+/// Pad → Mac 的第一則訊息。
+public struct Handshake: Sendable, Codable, Equatable {
+    public var protocolVersion: Int
+    public var role: PeerRole
+    public var deviceName: String
+    public var appVersion: String
+    /// Pad 端可硬解的編碼，依偏好排序。
+    public var supportedCodecs: [VideoCodec]
+
+    public init(
+        protocolVersion: Int = WandDoConstants.protocolVersion,
+        role: PeerRole,
+        deviceName: String,
+        appVersion: String,
+        supportedCodecs: [VideoCodec]
+    ) {
+        self.protocolVersion = protocolVersion
+        self.role = role
+        self.deviceName = deviceName
+        self.appVersion = appVersion
+        self.supportedCodecs = supportedCodecs
+    }
+}
+
+/// Mac → Pad 的握手回應。
+public struct HandshakeAck: Sendable, Codable, Equatable {
+    public var accepted: Bool
+    public var protocolVersion: Int
+    /// 拒絕時的原因。
+    public var reason: String?
+    public var theme: WandDoTheme
+    /// 目前串流到 iPad 的顯示器。
+    public var streamedDisplayID: DisplayID?
+    public var codec: VideoCodec?
+
+    public init(
+        accepted: Bool,
+        protocolVersion: Int = WandDoConstants.protocolVersion,
+        reason: String? = nil,
+        theme: WandDoTheme,
+        streamedDisplayID: DisplayID? = nil,
+        codec: VideoCodec? = nil
+    ) {
+        self.accepted = accepted
+        self.protocolVersion = protocolVersion
+        self.reason = reason
+        self.theme = theme
+        self.streamedDisplayID = streamedDisplayID
+        self.codec = codec
+    }
+}
+
+public struct DisplayInfo: Sendable, Codable, Equatable, Identifiable {
+    public var id: DisplayID
+    public var name: String
+    /// 全域 Quartz 邊界（`CGDisplayBounds`）。
+    public var bounds: CGRect
+    /// 扣除 Dock 與選單列後的可用區域，已轉成 Quartz 座標。
+    public var visibleBounds: CGRect
+    public var backingScale: Double
+    public var isPrimary: Bool
+
+    public init(
+        id: DisplayID,
+        name: String,
+        bounds: CGRect,
+        visibleBounds: CGRect,
+        backingScale: Double,
+        isPrimary: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.bounds = bounds
+        self.visibleBounds = visibleBounds
+        self.backingScale = backingScale
+        self.isPrimary = isPrimary
+    }
+}
+
+public struct DisplaySnapshot: Sendable, Codable, Equatable {
+    public var sequence: UInt64
+    public var displays: [DisplayInfo]
+    public var streamedDisplayID: DisplayID?
+
+    public init(sequence: UInt64, displays: [DisplayInfo], streamedDisplayID: DisplayID?) {
+        self.sequence = sequence
+        self.displays = displays
+        self.streamedDisplayID = streamedDisplayID
+    }
+}
+
+public struct WindowInfo: Sendable, Codable, Equatable, Identifiable {
+    public var id: WindowID
+    public var pid: Int32
+    public var ownerName: String
+    public var title: String?
+    public var frame: CGRect
+    /// 視窗中心所在的顯示器。
+    public var displayID: DisplayID?
+
+    public init(
+        id: WindowID,
+        pid: Int32,
+        ownerName: String,
+        title: String? = nil,
+        frame: CGRect,
+        displayID: DisplayID? = nil
+    ) {
+        self.id = id
+        self.pid = pid
+        self.ownerName = ownerName
+        self.title = title
+        self.frame = frame
+        self.displayID = displayID
+    }
+}
+
+public struct WindowSnapshot: Sendable, Codable, Equatable {
+    public var sequence: UInt64
+    /// 由最前到最後（全域 z-order）。
+    public var windows: [WindowInfo]
+
+    public init(sequence: UInt64, windows: [WindowInfo]) {
+        self.sequence = sequence
+        self.windows = windows
+    }
+}
+
+public enum HoverPhase: String, Sendable, Codable, Equatable {
+    case began
+    case moved
+    case ended
+}
+
+public struct HoverEvent: Sendable, Codable, Equatable {
+    public var phase: HoverPhase
+    public var position: CGPoint
+    public var displayID: DisplayID
+    /// 0（貼近螢幕）...1（感應範圍上緣）。無資料時為 nil。
+    public var hoverDistance: Double?
+    public var timestamp: TimeInterval
+
+    public init(
+        phase: HoverPhase,
+        position: CGPoint,
+        displayID: DisplayID,
+        hoverDistance: Double? = nil,
+        timestamp: TimeInterval
+    ) {
+        self.phase = phase
+        self.position = position
+        self.displayID = displayID
+        self.hoverDistance = hoverDistance
+        self.timestamp = timestamp
+    }
+}
+
+public enum GrabPhase: String, Sendable, Codable, Equatable {
+    case began
+    case ended
+    case cancelled
+}
+
+public struct GrabEvent: Sendable, Codable, Equatable {
+    public var phase: GrabPhase
+    public var position: CGPoint
+    public var displayID: DisplayID
+    /// Pad 已知目標時填入。nil 時由 Mac 依 `position` 判定。
+    public var windowID: WindowID?
+    public var timestamp: TimeInterval
+
+    public init(
+        phase: GrabPhase,
+        position: CGPoint,
+        displayID: DisplayID,
+        windowID: WindowID? = nil,
+        timestamp: TimeInterval
+    ) {
+        self.phase = phase
+        self.position = position
+        self.displayID = displayID
+        self.windowID = windowID
+        self.timestamp = timestamp
+    }
+}
+
+public enum WindowAction: Sendable, Codable, Equatable {
+    case snapLeft
+    case snapRight
+    case maximize
+    case minimize
+    /// 拋到另一個顯示器。
+    case cast(toDisplay: DisplayID)
+}
+
+public struct ActionCommand: Sendable, Codable, Equatable {
+    public var action: WindowAction
+    public var windowID: WindowID?
+    public var timestamp: TimeInterval
+
+    public init(action: WindowAction, windowID: WindowID? = nil, timestamp: TimeInterval) {
+        self.action = action
+        self.windowID = windowID
+        self.timestamp = timestamp
+    }
+}
