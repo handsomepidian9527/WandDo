@@ -18,7 +18,8 @@ private let grab = ControlMessage.grab(GrabEvent(phase: .began, position: .zero,
 private let move = ControlMessage.action(ActionCommand(action: .snapLeft, timestamp: 1))
 private let cast = ControlMessage.action(ActionCommand(action: .cast(toDisplay: 2), timestamp: 1))
 private let keyframe = ControlMessage.requestKeyframe
-private let allCommands = [hover, grab, move, cast, keyframe]
+private let handFrame = ControlMessage.remoteHandObservation(.empty)
+private let allCommands = [hover, grab, move, cast, keyframe, handFrame]
 
 private let trusting: @Sendable (UUID) -> Bool = { $0 == knownID }
 
@@ -50,7 +51,7 @@ struct PeerAuthorizerTests {
         #expect(!out.contains { if case .deliver = $0 { true } else { false } })
     }
 
-    @Test(arguments: [hover, grab, move, cast, keyframe])
+    @Test(arguments: [hover, grab, move, cast, keyframe, handFrame])
     func commandBeforeHelloIsDroppedAndDisconnects(command: ControlMessage) {
         var auth = PeerAuthorizer()
         let out = auth.receive(command, isTrusted: trusting)
@@ -58,7 +59,7 @@ struct PeerAuthorizerTests {
         #expect(!auth.isTrusted)
     }
 
-    @Test(arguments: [hover, grab, move, cast, keyframe])
+    @Test(arguments: [hover, grab, move, cast, keyframe, handFrame])
     func commandWhilePendingNeverDelivers(command: ControlMessage) {
         var auth = PeerAuthorizer()
         _ = auth.receive(hello(id: unknownID), isTrusted: trusting)

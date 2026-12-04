@@ -52,11 +52,11 @@ final class AppModel {
     }
     /// 手的移動範圍（佔鏡頭畫面的比例）。
     var cameraReach: Double {
-        didSet { UserDefaults.standard.set(cameraReach, forKey: Keys.cameraReach); camera.reach = cameraReach }
+        didSet { UserDefaults.standard.set(cameraReach, forKey: Keys.cameraReach); hands.reach = cameraReach }
     }
     /// 平滑度 0...1。
     var cameraSmoothing: Double {
-        didSet { UserDefaults.standard.set(cameraSmoothing, forKey: Keys.cameraSmoothing); camera.smoothing = cameraSmoothing }
+        didSet { UserDefaults.standard.set(cameraSmoothing, forKey: Keys.cameraSmoothing); hands.smoothing = cameraSmoothing }
     }
     /// 鏡頭魔杖鎖定視窗後，快揮的速度門檻（Mac 螢幕點／秒）。
     var cameraFlickSpeed: Double {
@@ -73,6 +73,25 @@ final class AppModel {
     var trackingDisplayPreference: DisplayID? {
         didSet { Self.save(trackingDisplayPreference, key: Keys.trackingDisplay) }
     }
+
+    // 手勢
+    /// 手部模式：僅右手／僅左手／自動單手／雙手。
+    var handMode: HandMode {
+        didSet { UserDefaults.standard.set(handMode.rawValue, forKey: Keys.handMode); hands.mode = handMode }
+    }
+    /// 瞄準方式：劍指（預設）或自由指向／持筆。
+    var aimStyle: AimStyle {
+        didSet { UserDefaults.standard.set(aimStyle.rawValue, forKey: Keys.aimStyle); hands.aimStyle = aimStyle }
+    }
+    /// 左右手在你的環境裡顛倒時打開。
+    var invertChirality: Bool {
+        didSet { UserDefaults.standard.set(invertChirality, forKey: Keys.invertChirality); hands.invertChirality = invertChirality }
+    }
+    /// 忽略區：各邊忽略鏡頭畫面的比例。預設忽略下方 25%（鍵盤）。
+    var ignoreTop: Double { didSet { saveIgnoreRegion() } }
+    var ignoreBottom: Double { didSet { saveIgnoreRegion() } }
+    var ignoreLeft: Double { didSet { saveIgnoreRegion() } }
+    var ignoreRight: Double { didSet { saveIgnoreRegion() } }
 
     private(set) var streamStatus = "未串流"
     private(set) var serverStatus = "尚未啟動"
@@ -98,6 +117,7 @@ final class AppModel {
     @ObservationIgnored let engine: WandDoEngine
     @ObservationIgnored let video: VideoStreamCoordinator
     @ObservationIgnored let server: ControlServer
+    let hands: HandCoordinator
     @ObservationIgnored let trustStore = TrustedDeviceStore()
     @ObservationIgnored let windows = WindowPresenter()
     let camera = CameraWandTracker()
@@ -113,6 +133,13 @@ final class AppModel {
         static let cameraSmoothing = "wanddo.cameraSmoothing"
         static let cameraFlick = "wanddo.cameraFlickSpeed"
         static let cameraCast = "wanddo.cameraCastSpeed"
+        static let handMode = "wanddo.handMode"
+        static let aimStyle = "wanddo.aimStyle"
+        static let invertChirality = "wanddo.invertChirality"
+        static let ignoreTop = "wanddo.ignoreTop"
+        static let ignoreBottom = "wanddo.ignoreBottom"
+        static let ignoreLeft = "wanddo.ignoreLeft"
+        static let ignoreRight = "wanddo.ignoreRight"
     }
 
     private init() {
@@ -128,10 +155,20 @@ final class AppModel {
         streamDisplayPreference = Self.load(Keys.streamDisplay)
         trackingDisplayPreference = Self.load(Keys.trackingDisplay)
         cameraEnabled = defaults.bool(forKey: Keys.cameraEnabled)
-        cameraReach = defaults.object(forKey: Keys.cameraReach) as? Double ?? 0.7
+        cameraReach = defaults.object(forKey: Keys.cameraReach) as? Double ?? 0.8
         cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 0.5
         cameraFlickSpeed = defaults.object(forKey: Keys.cameraFlick) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.flickSpeed)
         cameraCastSpeed = defaults.object(forKey: Keys.cameraCast) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.castSpeed)
+
+        hands = HandCoordinator(engine: engine)
+        handMode = defaults.string(forKey: Keys.handMode).flatMap(HandMode.init(rawValue:)) ?? .autoSingle
+        aimStyle = defaults.string(forKey: Keys.aimStyle).flatMap(AimStyle.init(rawValue:)) ?? .sword
+        invertChirality = defaults.bool(forKey: Keys.invertChirality)
+        let region = ActiveTrackingRegion.default
+        ignoreTop = defaults.object(forKey: Keys.ignoreTop) as? Double ?? region.top
+        ignoreBottom = defaults.object(forKey: Keys.ignoreBottom) as? Double ?? region.bottom
+        ignoreLeft = defaults.object(forKey: Keys.ignoreLeft) as? Double ?? region.left
+        ignoreRight = defaults.object(forKey: Keys.ignoreRight) as? Double ?? region.right
     }
 
     func start() {
@@ -152,31 +189,33 @@ final class AppModel {
             guard let self else { return }
             windows.showConsole(model: self)
         }
-        engine.onEvent = { [weak self] message in
-            guard let self else { return }
-            lastEvent = message
-            activity.insert(ActivityEntry(text: message), at: 0)
-            if activity.count > 40 { activity.removeLast(activity.count - 40) }
-        }
+        engine.onEvent = { [weak self] message in self?.record(message) }
         engine.onLockChange = { [weak self] state in
             guard let self else { return }
             lockDescription = state.isLocked ? "已鎖定 \(state.appName ?? "視窗")" : nil
             lockWarning = state.isLocked ? nil : state.message
             server.broadcastLock(state)   // iPad 的 HUD 同步顯示
+            hands.noteLock(state)         // 手勢狀態機與視窗引擎的鎖定狀態保持一致
         }
         server.onChange = { [weak self] in self?.syncFromServer() }
+        server.onRemoteHands = { [weak self] frame in self?.hands.ingestRemote(frame) }
+        server.onPadDisconnected = { [weak self] in self?.hands.clearRemote() }
 
-        camera.boundsProvider = { [weak self] in self?.trackingBounds ?? .zero }
-        camera.onPoint = { [weak self] point in
+        // 兩個鏡頭（Mac、iPad）都走同一條：忽略區 → 慣用手過濾 → 融合 → 手勢狀態機
+        hands.boundsProvider = { [weak self] in self?.trackingBounds ?? .zero }
+        hands.onEvent = { [weak self] message in self?.record(message) }
+        hands.mode = handMode
+        hands.aimStyle = aimStyle
+        hands.invertChirality = invertChirality
+        hands.reach = cameraReach
+        hands.smoothing = cameraSmoothing
+        hands.region = ActiveTrackingRegion(top: ignoreTop, bottom: ignoreBottom, left: ignoreLeft, right: ignoreRight)
+        camera.onFrame = { [weak self] frame in
             guard let self else { return }
-            if let point {
-                engine.hover(at: point, source: .local)
-            } else if let last = engine.lastPointer {
-                engine.hover(at: last, ended: true)   // 手離開：光球 1 秒後淡出
-            }
+            if frame.hands.isEmpty && !camera.status.isRunning { hands.clearLocal() }
+            hands.ingestLocal(frame)
         }
-        camera.reach = cameraReach
-        camera.smoothing = cameraSmoothing
+        hands.start()
         applyFlickConfiguration()
 
         displays = displayMonitor.displays
@@ -193,7 +232,30 @@ final class AppModel {
         if CommandLine.arguments.contains("--debug-preview") { isDebugPreviewOn = true }
     }
 
+    /// 加入最近動作紀錄。
+    private func record(_ message: String) {
+        lastEvent = message
+        activity.insert(ActivityEntry(text: message), at: 0)
+        if activity.count > 40 { activity.removeLast(activity.count - 40) }
+    }
+
+    private func saveIgnoreRegion() {
+        let defaults = UserDefaults.standard
+        defaults.set(ignoreTop, forKey: Keys.ignoreTop)
+        defaults.set(ignoreBottom, forKey: Keys.ignoreBottom)
+        defaults.set(ignoreLeft, forKey: Keys.ignoreLeft)
+        defaults.set(ignoreRight, forKey: Keys.ignoreRight)
+        hands.region = ActiveTrackingRegion(top: ignoreTop, bottom: ignoreBottom, left: ignoreLeft, right: ignoreRight)
+    }
+
+    /// 忽略區恢復預設（下方 25%）。
+    func resetIgnoreRegion() {
+        let region = ActiveTrackingRegion.default
+        ignoreTop = region.top; ignoreBottom = region.bottom; ignoreLeft = region.left; ignoreRight = region.right
+    }
+
     func stop() {
+        hands.stop()
         camera.stop()   // 關閉鏡頭，綠燈熄滅
         video.stopAll()
         server.stop()
@@ -237,8 +299,8 @@ final class AppModel {
         switch camera.status {
         case .off: "已關閉"
         case .starting: "啟動中…"
-        case .searching: "鏡頭已開啟，請把握著 Apple Pencil 的手舉到鏡頭前"
-        case .tracking: "追蹤中"
+        case .searching: "鏡頭已開啟，沒有偵測到手（在忽略區內的手不會算）"
+        case .tracking: "追蹤中：\(hands.summary)"
         case .denied: "尚未允許相機權限"
         case .noCamera: "找不到可用的鏡頭"
         case .failed(let message): "無法啟動：\(message)"

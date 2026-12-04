@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>開啟「iPad 前鏡頭協作追蹤」後，WandDo 會用 iPad 的前鏡頭在本機偵測你的手，補足 Mac 鏡頭看不到的角度。只有手的關鍵點（左右手、位置、姿勢）會傳給你的 Mac，不會傳送、錄製或儲存任何影像。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_wanddo._tcp</string>

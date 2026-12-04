@@ -19,6 +19,7 @@ struct ConsoleView: View {
                 lockBanner
                 permissionsSection
                 wandSection
+                gestureSection
                 streamSection
                 devicesSection
                 appearanceSection
@@ -155,7 +156,7 @@ struct ConsoleView: View {
                 Button("打開相機的系統設定") { Permissions.openSystemSettings(.camera) }
             }
 
-            Text("在鏡頭前握著 Apple Pencil Pro 揮動，螢幕上的魔法光球會跟著你的手。筆尖或筆尾朝向電腦都可以。對準視窗後，輕捏筆身鎖定。")
+            Text("用劍指（食指與中指併攏伸直）在鏡頭前瞄準，螢幕上的魔法光球會跟著你的手。對準視窗後，拇指與食指捏合，或輕捏 Apple Pencil Pro 筆身，就能鎖定。")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -166,7 +167,7 @@ struct ConsoleView: View {
             .accessibilityLabel("鏡頭魔杖的瞄準範圍")
 
             slider("手的移動範圍", value: $model.cameraReach, range: 0.4...1.0, step: 0.05,
-                   display: "\(Int(model.cameraReach * 100))%", hint: "越小，手動得越少就能掃過整個螢幕")
+                   display: "\(Int(model.cameraReach * 100))%", hint: "佔有效範圍的比例。越小，手動得越少就能掃過整個螢幕")
             slider("平滑度", value: $model.cameraSmoothing, range: 0...1, step: 0.05,
                    display: "\(Int(model.cameraSmoothing * 100))%", hint: "越大越穩，但跟手度越低")
             slider("快揮門檻", value: $model.cameraFlickSpeed, range: 600...4000, step: 100,
@@ -199,6 +200,89 @@ struct ConsoleView: View {
                 .accessibilityValue(display)
             Text(hint).font(.caption).foregroundStyle(WandDoSettingsColors.secondaryColor)
         }
+    }
+
+    // MARK: 2a. 手勢
+
+    private var gestureSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("手勢")
+
+            Picker("手部模式", selection: $model.handMode) {
+                ForEach(HandMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .accessibilityLabel("手部模式")
+            Text(model.handMode.detail)
+                .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Picker("瞄準方式", selection: $model.aimStyle) {
+                ForEach(AimStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("瞄準方式")
+            Text(model.aimStyle.detail)
+                .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle(isOn: $model.invertChirality) {
+                Text("左右手對調").foregroundStyle(WandDoSettingsColors.primaryColor)
+            }
+            .accessibilityHint("如果你舉右手卻被認成左手，就打開這個")
+
+            VStack(alignment: .leading, spacing: 4) {
+                row("目前追蹤", model.hands.summary)
+                row("iPad 鏡頭協作", model.hands.padCameraActive ? "使用中（只傳關鍵點，不傳影像）" : "未啟用")
+            }
+
+            Text("忽略區").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
+            Text("位於這些邊界外的手一律忽略：不會喚醒光球，也不會觸發手勢。預設忽略畫面下方 25%（鍵盤區）。")
+                .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+            slider("上方", value: $model.ignoreTop, range: 0...0.6, step: 0.01,
+                   display: "\(Int(model.ignoreTop * 100))%", hint: "忽略鏡頭畫面最上面的這一段")
+            slider("下方（鍵盤區）", value: $model.ignoreBottom, range: 0...0.6, step: 0.01,
+                   display: "\(Int(model.ignoreBottom * 100))%", hint: "斜擺時鏡頭看得到鍵盤，就把這個調大")
+            slider("左側", value: $model.ignoreLeft, range: 0...0.6, step: 0.01,
+                   display: "\(Int(model.ignoreLeft * 100))%", hint: "忽略畫面左邊（你的左手邊）")
+            slider("右側", value: $model.ignoreRight, range: 0...0.6, step: 0.01,
+                   display: "\(Int(model.ignoreRight * 100))%", hint: "忽略畫面右邊（你的右手邊）")
+            Button("忽略區恢復預設") { model.resetIgnoreRegion() }
+                .accessibilityLabel("將忽略區恢復預設值")
+
+            Text("手勢速查").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
+            VStack(alignment: .leading, spacing: 4) {
+                cheat("劍指（食指＋中指併攏）", "移動光球")
+                cheat("拇指＋食指捏合", "鎖定光球下的視窗（或輕捏 Apple Pencil Pro）")
+                cheat("鎖定後慢慢移動", "拖曳視窗")
+                cheat("鎖定後快速揮動", "左／右半屏、最大化、最小化；朝副螢幕揮＝拋飛")
+                cheat("五指張開、再捏一次、再捏筆身", "解鎖")
+                cheat("握拳後五指張開", "視窗散開（Mission Control）")
+                cheat("三指併攏橫揮", "切換左右桌面")
+                cheat("雙手模式：雙手捏合後拉開／靠攏", "縮放已鎖定的視窗")
+                cheat("雙手模式：雙手張掌向外推", "視窗散開")
+            }
+            Text("鎖定後手被遮蔽或移出鏡頭，1.5 秒內不會自動解鎖。")
+                .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(WandDoSettingsColors.secondaryColor)
+            Spacer()
+            Text(value).foregroundStyle(WandDoSettingsColors.primaryColor)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func cheat(_ gesture: String, _ action: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(gesture).font(.callout.weight(.semibold)).foregroundStyle(WandDoSettingsColors.primaryColor)
+            Text("→ \(action)").font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: 2b. 串流
@@ -296,5 +380,42 @@ struct ConsoleView: View {
             .font(.title3.weight(.semibold))
             .foregroundStyle(WandDoSettingsColors.primaryColor)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+
+extension HandMode {
+    var title: String {
+        switch self {
+        case .rightOnly: "僅右手"
+        case .leftOnly: "僅左手"
+        case .autoSingle: "自動單手"
+        case .twoHand: "雙手模式（Two-Hand）"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .rightOnly: "只追蹤右手，左手一律忽略。"
+        case .leftOnly: "只追蹤左手，右手一律忽略。"
+        case .autoSingle: "鎖定第一隻出現的手，之後忽略另一隻，兩隻手不會搶同一顆光球。"
+        case .twoHand: "一隻手瞄準與抓甩，另一隻閒置的手會被忽略；雙手一起捏合可縮放視窗，雙手張掌外推可散開視窗。"
+        }
+    }
+}
+
+extension AimStyle {
+    var title: String {
+        switch self {
+        case .sword: "劍指"
+        case .free: "自由指向／持筆"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .sword: "只有食指與中指併攏伸直、其餘手指收起時才移動光球。打字、托下巴、喝水都不會誤觸。"
+        case .free: "手在畫面中就跟著移動，追蹤握筆處（拇指與食指指尖的中點）。握筆本身就像在捏合，所以這個模式停用純手勢捏合，請用 Apple Pencil 的 Squeeze 鎖定與解鎖。"
+        }
     }
 }

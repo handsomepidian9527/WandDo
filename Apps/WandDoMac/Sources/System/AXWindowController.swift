@@ -70,6 +70,42 @@ actor AXWindowController {
         dragElement = nil
     }
 
+    /// 鎖定期間縮放視窗：先改尺寸再改位置（以中心為準縮放）。只用在已經 `beginDrag` 的視窗上。
+    func setFrame(_ frame: CGRect) {
+        guard let dragElement else { return }
+        _ = set(size: frame.size, on: dragElement)
+        _ = set(position: frame.origin, on: dragElement)
+    }
+
+    // MARK: 原生全螢幕
+
+    /// 若視窗是原生全螢幕，先退出全螢幕並等動畫完成，之後才能移動、排版或拋飛。
+    ///
+    /// 讀寫的是 Accessibility 視窗的 `AXFullScreen` 屬性（布林）。這個屬性名稱不在公開標頭的常數裡，
+    /// 但透過公開的 `AXUIElementCopyAttributeValue` / `AXUIElementSetAttributeValue` 存取；
+    /// 若某個 App 不支援，就視為沒有全螢幕，直接回傳 false。
+    /// - Returns: 是否真的退出了全螢幕（呼叫端需要重新掃描視窗位置）。
+    func exitFullScreenIfNeeded(window: WindowInfo, siblings: [WindowInfo]) async -> Bool {
+        guard AXIsProcessTrusted(), let element = locate(window, siblings: siblings), isFullScreen(element) else { return false }
+
+        _ = AXUIElementSetAttributeValue(element, Self.fullScreenAttribute, kCFBooleanFalse)
+        // 等屬性變成 false（最多 2 秒），再多等一下讓退出動畫跑完。
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(50))
+            if !isFullScreen(element) { break }
+        }
+        try? await Task.sleep(for: .milliseconds(450))
+        return true
+    }
+
+    private static var fullScreenAttribute: CFString { "AXFullScreen" as CFString }
+
+    private func isFullScreen(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, Self.fullScreenAttribute, &value) == .success else { return false }
+        return (value as? Bool) == true
+    }
+
     // MARK: 定位
 
     /// 以 `(position, size)` ±2pt 與同 PID 順序，把 CGWindowList 的視窗配對到 AX 標準視窗。

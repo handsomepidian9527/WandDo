@@ -34,6 +34,13 @@ struct ControlMessageTests {
         .lockState(LockState(isLocked: true, appName: "Safari", windowTitle: "WandDo")),
         .lockState(LockState(isLocked: false, message: "需要輔助使用權限", needsAccessibilityPermission: true)),
         .lockState(LockState(isLocked: false, completedAction: .cast(toDisplay: 2))),
+        .remoteHandObservation(RemoteHandObservation(hands: [
+            HandObservation(chirality: .left, posture: .pinch, pointTip: CGPoint(x: 0.3, y: 0.4), pinchPoint: CGPoint(x: 0.31, y: 0.41),
+                            palmCenter: CGPoint(x: 0.3, y: 0.55), confidence: 0.87),
+            HandObservation(chirality: nil, posture: .threeFingers, pointTip: CGPoint(x: 0.7, y: 0.3), pinchPoint: CGPoint(x: 0.7, y: 0.32),
+                            palmCenter: CGPoint(x: 0.7, y: 0.5), confidence: 0.6),
+        ])),
+        .remoteHandObservation(.empty),
     ]
 
     @Test(arguments: samples)
@@ -79,6 +86,24 @@ struct ControlMessageTests {
         // isLocked 仍是必要的
         let broken = Data(#"{"type":"lockState","payload":{"appName":"Safari"}}"#.utf8)
         #expect(throws: DecodingError.self) { try ControlMessageCoder.decode(broken) }
+    }
+
+    @Test func remoteHandObservationCarriesOnlyLightweightKeypointSummary() throws {
+        let frame = RemoteHandObservation(hands: [
+            HandObservation(chirality: .right, posture: .point, pointTip: CGPoint(x: 0.5, y: 0.4), pinchPoint: CGPoint(x: 0.5, y: 0.42),
+                            palmCenter: CGPoint(x: 0.5, y: 0.6), confidence: 0.9),
+        ])
+        let data = try ControlMessageCoder.encode(.remoteHandObservation(frame))
+        #expect(data.count < 400)   // 一幀只有幾百 bytes，沒有影像
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["type"] as? String == "remoteHandObservation")
+        let hands = try #require((object["payload"] as? [String: Any])?["hands"] as? [[String: Any]])
+        #expect(hands.count == 1)
+        #expect(hands[0]["chirality"] as? String == "right")
+        #expect(hands[0]["posture"] as? String == "point")
+        #expect(hands[0]["confidence"] != nil)
+        // 除了這些欄位之外，沒有任何東西
+        #expect(Set(hands[0].keys) == ["chirality", "posture", "pointTip", "pinchPoint", "palmCenter", "confidence"])
     }
 
     @Test func requestKeyframeHasNoPayload() throws {

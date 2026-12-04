@@ -42,6 +42,13 @@ final class WandDoEngine {
     private var dragInFlight = false
     private var trailingFlush: Task<Void, Never>?
 
+    // 雙手縮放
+    private var resizeBase: CGRect?
+    private var resizeMaxSize = CGSize(width: 4000, height: 3000)
+    private var resizeLimiter = RateLimiter(hertz: 30)
+    private var resizeInFlight = false
+    private var pendingResizeFrame: CGRect?
+
     // 本機快揮判定
     var flickConfiguration = WandDoEngine.defaultLocalFlickConfiguration {
         didSet { localTracker.configuration = flickConfiguration }
@@ -94,6 +101,12 @@ final class WandDoEngine {
         }
         lastPointer = position
         let now = ProcessInfo.processInfo.systemUptime
+
+        // 縮放中：視窗大小由雙手決定，光球照常顯示，但不拖曳視窗。
+        if resizeBase != nil, let current = grabbed {
+            overlay.show(orbAt: position, highlight: current.frame, grabbed: true)
+            return
+        }
 
         // 已鎖定：視窗跟著指標走。
         if let drag, var current = grabbed {
@@ -151,6 +164,23 @@ final class WandDoEngine {
         // AX 元素在背景配對；失敗就立刻解鎖並說明原因。
         let siblings = scanner.windows(maxAge: 1).filter { $0.pid == target.pid }
         Task {
+            var target = target
+            var siblings = siblings
+            // 原生全螢幕的視窗切不動：先退出全螢幕，等動畫完成，再用新的位置重新對齊。
+            if await ax.exitFullScreenIfNeeded(window: target, siblings: siblings) {
+                scanner.invalidate()
+                let windows = scanner.windows(maxAge: 0)
+                guard grabbed != nil, let refreshed = windows.first(where: { $0.id == target.id }) else {
+                    abortGrab("視窗在退出全螢幕後消失了")
+                    return
+                }
+                target = refreshed
+                siblings = windows.filter { $0.pid == refreshed.pid }
+                grabbed = refreshed
+                drag = WindowDragSession(windowFrame: refreshed.frame, grabPoint: lastPointer ?? CGPoint(x: refreshed.frame.midX, y: refreshed.frame.midY))
+                lastOrigin = refreshed.frame.origin
+                emit("已退出 \(target.ownerName) 的全螢幕")
+            }
             switch await ax.beginDrag(window: target, siblings: siblings) {
             case .done: break
             case .notTrusted:
@@ -223,6 +253,8 @@ final class WandDoEngine {
         trailingFlush?.cancel()
         pendingOrigin = nil
         drag = nil
+        resizeBase = nil
+        pendingResizeFrame = nil
         localTracker.cancel()
     }
 
@@ -257,6 +289,62 @@ final class WandDoEngine {
         _ = await ax.perform(.move(plan), window: current, siblings: windows.filter { $0.pid == current.pid })
     }
 
+    /// 以目前的指標位置重新對齊拖曳：視窗不動，只重算「指標相對於視窗」的偏移。
+    /// 手被遮蔽後重新出現、或追蹤點改變時使用，避免視窗瞬間跳走。
+    func reanchorDrag(at pointer: CGPoint) {
+        guard drag != nil, let current = grabbed, pointer.isFinite else { return }
+        drag = WindowDragSession(windowFrame: current.frame, grabPoint: pointer)
+        lastOrigin = current.frame.origin
+        pendingOrigin = nil
+    }
+
+    // MARK: 雙手縮放
+
+    /// 開始縮放目前鎖定的視窗。
+    func beginResize() {
+        guard let window = grabbed, resizeBase == nil else { return }
+        trailingFlush?.cancel()
+        pendingOrigin = nil
+        resizeBase = window.frame
+        if let display = QuartzGeometry.display(mostlyContaining: window.frame, in: displayMonitor.displays) {
+            resizeMaxSize = display.visibleBounds.size
+        }
+        resizeLimiter.reset()
+        emit("縮放：\(describe(window))")
+    }
+
+    /// - Parameter scale: 相對於開始縮放時的倍率。
+    func updateResize(scale: Double) {
+        guard let base = resizeBase, var current = grabbed else { return }
+        let frame = TwoHandResize.frame(base: base, scale: scale, maximumSize: resizeMaxSize)
+        current.frame = frame
+        grabbed = current
+        pendingResizeFrame = frame
+        overlay.show(orbAt: lastPointer, highlight: frame, grabbed: true)
+        if resizeLimiter.shouldFire(at: ProcessInfo.processInfo.systemUptime) { pumpResize() }
+    }
+
+    func endResize() {
+        guard resizeBase != nil, let current = grabbed else { return }
+        pumpResize()                       // 送出最後一個尺寸
+        resizeBase = nil
+        // 縮放之後繼續拖曳：用新的 frame 重新對齊。
+        drag = WindowDragSession(windowFrame: current.frame, grabPoint: lastPointer ?? CGPoint(x: current.frame.midX, y: current.frame.midY))
+        lastOrigin = current.frame.origin
+        emit("縮放完成：\(describe(current))（\(Int(current.frame.width))×\(Int(current.frame.height))）")
+    }
+
+    private func pumpResize() {
+        guard !resizeInFlight, let frame = pendingResizeFrame else { return }
+        pendingResizeFrame = nil
+        resizeInFlight = true
+        Task {
+            await ax.setFrame(frame)
+            resizeInFlight = false
+            if pendingResizeFrame != nil, resizeBase != nil { pumpResize() }
+        }
+    }
+
     // MARK: 本機快揮
 
     private func evaluateLocalFlick(at position: CGPoint, now: TimeInterval) {
@@ -288,12 +376,23 @@ final class WandDoEngine {
             await ax.endDrag()
         }
         scanner.invalidate()
-        let windows = scanner.windows(maxAge: 0)
-        guard let target = windowID.flatMap({ id in windows.first { $0.id == id } })
+        var windows = scanner.windows(maxAge: 0)
+        guard var target = windowID.flatMap({ id in windows.first { $0.id == id } })
             ?? currentTarget.flatMap({ t in windows.first { $0.id == t.id } })
         else {
             emit("沒有可操作的目標視窗")
             return
+        }
+        // 原生全螢幕的視窗：先退出全螢幕再排版或拋飛，並用退出後的位置重新規劃。
+        if await ax.exitFullScreenIfNeeded(window: target, siblings: windows.filter { $0.pid == target.pid }) {
+            scanner.invalidate()
+            windows = scanner.windows(maxAge: 0)
+            guard let refreshed = windows.first(where: { $0.id == target.id }) else {
+                emit("視窗在退出全螢幕後消失了")
+                return
+            }
+            target = refreshed
+            emit("已退出 \(target.ownerName) 的全螢幕")
         }
         guard let plan = WindowActionPlanner.plan(action: action, windowFrame: target.frame, displays: displayMonitor.displays) else {
             emit("無法執行「\(label(action))」：\(describe(target))")

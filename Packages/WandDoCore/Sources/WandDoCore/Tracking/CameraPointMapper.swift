@@ -23,6 +23,20 @@ public enum CameraPointMapper {
         )
     }
 
+    /// Vision 座標（原點左下、影像未鏡射）→ 使用者視角空間（原點左上、x 向使用者右手邊增加）。
+    public static func userView(visionPoint: CGPoint, mirrored: Bool = true) -> CGPoint {
+        CGPoint(x: mirrored ? 1 - visionPoint.x : visionPoint.x, y: 1 - visionPoint.y)
+    }
+
+    /// 使用者視角空間 → 螢幕正規化座標：把 `region` 拉伸到整個螢幕，並夾緊在 0...1。
+    public static func screenPoint(userView point: CGPoint, region: CGRect) -> CGPoint {
+        guard region.width > 0, region.height > 0 else { return CGPoint(x: clamp(point.x), y: clamp(point.y)) }
+        return CGPoint(
+            x: clamp((point.x - region.minX) / region.width),
+            y: clamp((point.y - region.minY) / region.height)
+        )
+    }
+
     /// 正規化螢幕座標 → Quartz 全域座標。
     public static func quartzPoint(normalized: CGPoint, in bounds: CGRect) -> CGPoint {
         CGPoint(x: bounds.minX + normalized.x * bounds.width, y: bounds.minY + normalized.y * bounds.height)

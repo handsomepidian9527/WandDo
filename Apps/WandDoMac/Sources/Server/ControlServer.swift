@@ -41,6 +41,10 @@ final class ControlServer {
     private(set) var statusText = "尚未啟動"
     /// 連線狀態或信任清單變動時呼叫。
     var onChange: (() -> Void)?
+    /// iPad 前鏡頭協作追蹤送來的手部關鍵點摘要（不含影像）。
+    var onRemoteHands: ((HandFrame) -> Void)?
+    /// 已核准的 iPad 離線（用來清掉它的手部資料）。
+    var onPadDisconnected: (() -> Void)?
 
     /// 目前串流到 iPad 的顯示器，隨 Display／Handshake 回應一起通知 iPad。
     var streamedDisplayID: DisplayID? { video.selectedDisplayID }
@@ -184,7 +188,10 @@ final class ControlServer {
         peer.connection.cancel()
         peers[peer.id] = nil
         if let token = peer.videoToken { video.revoke(token) }
-        if peer.authorizer.isTrusted { engine.reset() }
+        if peer.authorizer.isTrusted {
+            engine.reset()
+            onPadDisconnected?()
+        }
         let trustedCount = peers.values.filter { $0.authorizer.isTrusted }.count
         if trustedCount == 0 { stopPolling() }
         video.trustedPeerCountChanged(trustedCount)   // 歸零時停止 SCStream 並關閉影像監聽
@@ -262,6 +269,8 @@ final class ControlServer {
             Task { await engine.perform(action.action, windowID: action.windowID) }
         case .requestKeyframe:
             video.requestKeyframe()
+        case .remoteHandObservation(let frame):
+            onRemoteHands?(frame)
         case .hello, .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer, .lockState:
             break   // 不是指令；Authorizer 不會送到這裡
         }

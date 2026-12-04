@@ -5,11 +5,12 @@ import Observation
 import Vision
 import WandDoCore
 
-/// 鏡頭魔杖追蹤：用 Mac 前置鏡頭與 Vision 手部姿態，在**本機即時**找出握筆手的位置。
+/// 鏡頭魔杖追蹤：用 Mac 前置鏡頭與 Vision 手部姿態，在**本機即時**找出手並分類姿勢。
 ///
 /// - 影像只在記憶體中逐幀處理，不錄影、不存檔、不上傳，也沒有任何網路呼叫。
-/// - 追蹤點是食指與拇指指尖的中點（握筆處）；只有一指可信時退回該指尖。
-///   所以筆尖朝向電腦或筆尾朝向電腦都一樣追得到。
+/// - 輸出的是已分類的手（左右手、姿勢、位置、信心度），不是影像。
+/// - 一次最多偵測兩隻手；要用哪一隻（慣用手過濾、雙手模式）由 `HandSelector` 決定，
+///   這樣兩隻手同時出現時才不會互相搶光球。
 /// - 關閉時立刻 `stopRunning()` 並移除輸入輸出，鏡頭綠燈隨之熄滅。
 @MainActor
 @Observable
@@ -17,7 +18,7 @@ final class CameraWandTracker {
     enum Status: Equatable {
         case off
         case starting
-        /// 鏡頭開著，但畫面中沒有偵測到手。
+        /// 鏡頭已開啟，但畫面中沒有手。
         case searching
         case tracking
         case denied
@@ -34,15 +35,8 @@ final class CameraWandTracker {
 
     private(set) var status: Status = .off
 
-    /// 偵測到手時回傳 Quartz 全域座標；手消失一小段時間後回傳 nil。
-    @ObservationIgnored var onPoint: ((CGPoint?) -> Void)?
-    /// 追蹤範圍（Quartz 全域座標）。通常是所有螢幕的聯集或單一螢幕。
-    @ObservationIgnored var boundsProvider: () -> CGRect = { .zero }
-
-    /// 手的移動範圍（佔鏡頭畫面的比例）。越小，手移動越少就能掃過整個螢幕。
-    @ObservationIgnored var reach = 0.7 { didSet { applyConfiguration() } }
-    /// 平滑度 0...1。越大越穩、越慢。
-    @ObservationIgnored var smoothing = 0.5 { didSet { applyConfiguration() } }
+    /// 每一幀偵測到的手（可能是空的）。
+    @ObservationIgnored var onFrame: ((HandFrame) -> Void)?
 
     @ObservationIgnored private let pipeline = CameraPipeline()
 
@@ -50,7 +44,6 @@ final class CameraWandTracker {
         pipeline.onResult = { [weak self] result in
             Task { @MainActor in self?.handle(result) }
         }
-        applyConfiguration()
     }
 
     // MARK: 授權
@@ -80,7 +73,7 @@ final class CameraWandTracker {
     func stop() {
         pipeline.stop()
         status = .off
-        onPoint?(nil)
+        onFrame?(.empty)
     }
 
     /// 使用者在系統設定撤銷了相機權限：停止鏡頭，並如實顯示為「尚未允許」。
@@ -88,7 +81,7 @@ final class CameraWandTracker {
         guard status.isRunning else { return }
         pipeline.stop()
         status = .denied
-        onPoint?(nil)
+        onFrame?(.empty)
     }
 
     private func run() {
@@ -99,7 +92,7 @@ final class CameraWandTracker {
     // MARK: 結果
 
     private func handle(_ result: CameraPipeline.Result) {
-        guard status != .off else { return }   // 已關閉後才到達的結果
+        guard status != .off, status != .denied else { return }   // 已關閉後才到達的結果
         switch result {
         case .started:
             status = .searching
@@ -107,25 +100,11 @@ final class CameraWandTracker {
             status = .noCamera
         case .failed(let message):
             status = .failed(message)
-        case .lost:
-            status = .searching
-            onPoint?(nil)
-        case .point(let normalized):
-            let bounds = boundsProvider()
-            guard bounds.width > 0, bounds.height > 0 else { return }
-            status = .tracking
-            onPoint?(CameraPointMapper.quartzPoint(normalized: normalized, in: bounds))
+        case .frame(let frame):
+            let next: Status = frame.hands.isEmpty ? .searching : .tracking
+            if status != next { status = next }
+            onFrame?(frame)
         }
-    }
-
-    private func applyConfiguration() {
-        // 以畫面中心為準縮放有效區域；預設 0.7×0.6（reach = 0.7）。
-        let width = min(max(reach, 0.3), 1)
-        let height = width * (CameraPointMapper.defaultActiveRegion.height / CameraPointMapper.defaultActiveRegion.width)
-        let region = CGRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
-        // 平滑度 0 → 截止頻率 3 Hz（跟手），1 → 0.5 Hz（很穩）。
-        let cutoff = 3.0 - 2.5 * min(max(smoothing, 0), 1)
-        pipeline.configure(region: region, minCutoff: cutoff)
     }
 }
 
@@ -135,13 +114,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         case started
         case noCamera
         case failed(String)
-        case lost
-        /// 已鏡射、濾波、夾緊的螢幕正規化座標（左上原點）。
-        case point(CGPoint)
+        case frame(HandFrame)
     }
-
-    /// 手離開畫面多久之後才視為「消失」。
-    private static let lostTimeout: TimeInterval = 0.3
 
     var onResult: (@Sendable (Result) -> Void)?
 
@@ -150,25 +124,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let session = AVCaptureSession()
     private let request: VNDetectHumanHandPoseRequest = {
         let r = VNDetectHumanHandPoseRequest()
-        r.maximumHandCount = 1
+        r.maximumHandCount = 2   // 兩隻手都要看到，才能嚴格過濾而不是讓 Vision 自己挑
         return r
     }()
 
-    // 以下由 lock 保護
-    private var region = CameraPointMapper.defaultActiveRegion
-    private var filter = OneEuroFilter2D(minCutoff: 1.75, beta: 12)
+    // 由 lock 保護
     private var running = false
 
-    // 只在 queue 上存取
-    private var lastSeen = Date.distantPast
-    private var reportedLost = true
-
-    func configure(region: CGRect, minCutoff: Double) {
-        lock.withLock {
-            self.region = region
-            filter.minCutoff = minCutoff
-        }
-    }
+    // 只在 queue 上存取：每隻手上一幀的姿勢，用來對捏合做遲滯。
+    private var previousPostures: [String: HandPosture] = [:]
 
     func start() {
         queue.async { [self] in
@@ -199,9 +163,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 session.addOutput(output)
                 session.commitConfiguration()
 
-                lock.withLock { filter.reset(); running = true }
-                lastSeen = .distantPast
-                reportedLost = true
+                lock.withLock { running = true }
+                previousPostures.removeAll()
                 session.startRunning()
                 onResult?(.started)
             } catch {
@@ -236,29 +199,20 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
         do { try handler.perform([request]) } catch { return }
 
-        let now = Date()
-        if let hand = request.results?.first,
-           let point = Self.wandPoint(in: hand) {
-            let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-            let smoothed: CGPoint = lock.withLock {
-                let mapped = CameraPointMapper.screenPoint(visionPoint: point, activeRegion: region)
-                return filter.filter(mapped, at: timestamp)
-            }
-            lastSeen = now
-            reportedLost = false
-            onResult?(.point(smoothed))
-        } else if !reportedLost, now.timeIntervalSince(lastSeen) > Self.lostTimeout {
-            reportedLost = true
-            lock.withLock { filter.reset() }
-            onResult?(.lost)
-        }
-    }
+        var configuration = HandGestureClassifier.Configuration()
+        configuration.aspectRatio = Double(CVPixelBufferGetWidth(pixelBuffer)) / Double(max(CVPixelBufferGetHeight(pixelBuffer), 1))
+        let analyzer = HandAnalyzer(classifier: HandGestureClassifier(configuration: configuration))
 
-    private static func wandPoint(in hand: VNHumanHandPoseObservation) -> CGPoint? {
-        func joint(_ name: VNHumanHandPoseObservation.JointName) -> WandPointSelector.Joint? {
-            guard let p = try? hand.recognizedPoint(name) else { return nil }
-            return WandPointSelector.Joint(point: p.location, confidence: p.confidence)
+        var hands: [HandObservation] = []
+        var postures: [String: HandPosture] = [:]
+        for observation in request.results ?? [] {
+            guard let pose = VisionHandAdapter.pose(from: observation) else { continue }
+            let key = pose.chirality?.rawValue ?? "unknown"
+            guard let hand = analyzer.analyze(pose, previous: previousPostures[key] ?? .unknown) else { continue }
+            hands.append(hand)
+            postures[key] = hand.posture
         }
-        return WandPointSelector.select(indexTip: joint(.indexTip), thumbTip: joint(.thumbTip))
+        previousPostures = postures
+        onResult?(.frame(HandFrame(hands: hands)))
     }
 }

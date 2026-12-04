@@ -34,6 +34,11 @@ final class PadSettings {
         didSet { defaults.set(grabMode.rawValue, forKey: Keys.grabMode) }
     }
 
+    /// iPad 前鏡頭協作追蹤：用 iPad 前鏡頭在本機偵測手，只把關鍵點摘要傳給 Mac（不傳影像）。預設關閉。
+    var cameraAssist: Bool {
+        didSet { defaults.set(cameraAssist, forKey: Keys.cameraAssist) }
+    }
+
     /// 以 Apple Pencil 懸浮（約 1 公分內）瞄準。預設關閉：觸碰玻璃與 Mac 鏡頭魔杖是主要的瞄準方式。
     var hoverEnabled: Bool {
         didSet { defaults.set(hoverEnabled, forKey: Keys.hoverEnabled) }
@@ -70,6 +75,7 @@ final class PadSettings {
         let defaultConfig = FlickConfiguration()
         grabMode = defaults.string(forKey: Keys.grabMode).flatMap(GrabMode.init(rawValue:)) ?? .toggle
         hoverEnabled = defaults.object(forKey: Keys.hoverEnabled) as? Bool ?? false
+        cameraAssist = defaults.object(forKey: Keys.cameraAssist) as? Bool ?? false
         let flick = defaults.object(forKey: Keys.flickSpeed) as? Double ?? Double(defaultConfig.flickSpeed)
         let cast = defaults.object(forKey: Keys.castSpeed) as? Double ?? Double(defaultConfig.castSpeed)
         let flickValue = flick.clamped(to: Self.flickSpeedRange)
@@ -95,6 +101,7 @@ final class PadSettings {
     private enum Keys {
         static let grabMode = "wanddo.grabMode"
         static let hoverEnabled = "wanddo.hoverEnabled"
+        static let cameraAssist = "wanddo.cameraAssist"
         static let flickSpeed = "wanddo.flickSpeed"
         static let castSpeed = "wanddo.castSpeed"
         static let autoConnect = "wanddo.autoConnect"

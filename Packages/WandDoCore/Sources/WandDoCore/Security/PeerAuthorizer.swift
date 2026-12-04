@@ -70,11 +70,11 @@ public struct TrustedDeviceStore: Sendable {
 }
 
 public extension ControlMessage {
-    /// Pad 送往 Mac、會操作 Mac 的指令（hover / grab / action，其中 action 含 cast；以及 requestKeyframe）。
+    /// Pad 送往 Mac、會操作 Mac 的指令（hover / grab / action，其中 action 含 cast；requestKeyframe；以及會驅動光球與手勢的 remoteHandObservation）。
     /// 這些訊息在裝置核准前一律不得執行。
     var isPadCommand: Bool {
         switch self {
-        case .hover, .grab, .action, .requestKeyframe: return true
+        case .hover, .grab, .action, .requestKeyframe, .remoteHandObservation: return true
         case .hello, .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer, .lockState: return false
         }
     }
@@ -156,7 +156,7 @@ public struct PeerAuthorizer: Sendable {
 
         case .trusted:
             switch message {
-            case .hover, .grab, .action, .requestKeyframe:
+            case .hover, .grab, .action, .requestKeyframe, .remoteHandObservation:
                 return [.deliver(message)]
             case .hello:
                 return [.dropped(.duplicateHello)]

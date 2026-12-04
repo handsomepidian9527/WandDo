@@ -16,11 +16,13 @@ public enum ControlMessage: Sendable, Equatable {
     case requestKeyframe
     /// Mac → Pad：視窗鎖定狀態（鎖定、解鎖、鎖定失敗的原因）。
     case lockState(LockState)
+    /// Pad → Mac：iPad 前鏡頭協作追蹤的手部關鍵點摘要（左右手、位置、姿勢、信心度）。**不含影像**。
+    case remoteHandObservation(RemoteHandObservation)
 }
 
 extension ControlMessage: Codable {
     private enum Kind: String, Codable {
-        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged, videoOffer, requestKeyframe, lockState
+        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged, videoOffer, requestKeyframe, lockState, remoteHandObservation
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -47,6 +49,7 @@ extension ControlMessage: Codable {
         case .videoOffer: self = .videoOffer(try container.decode(VideoOffer.self, forKey: .payload))
         case .requestKeyframe: self = .requestKeyframe
         case .lockState: self = .lockState(try container.decode(LockState.self, forKey: .payload))
+        case .remoteHandObservation: self = .remoteHandObservation(try container.decode(RemoteHandObservation.self, forKey: .payload))
         }
     }
 
@@ -64,6 +67,7 @@ extension ControlMessage: Codable {
         case .videoOffer(let v): try container.encode(Kind.videoOffer, forKey: .type); try container.encode(v, forKey: .payload)
         case .requestKeyframe: try container.encode(Kind.requestKeyframe, forKey: .type)
         case .lockState(let v): try container.encode(Kind.lockState, forKey: .type); try container.encode(v, forKey: .payload)
+        case .remoteHandObservation(let v): try container.encode(Kind.remoteHandObservation, forKey: .type); try container.encode(v, forKey: .payload)
         }
     }
 }

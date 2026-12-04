@@ -28,7 +28,9 @@ final class PadSession {
     private static let controlTimeout: Duration = .seconds(10)
     private static let keyframeRequestInterval: TimeInterval = 0.3
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { syncHandTracking() } }
+    }
     private(set) var theme: WandDoTheme = WandDoTheme.load()
     private(set) var displays: [DisplayInfo] = []
     private(set) var streamedDisplayID: DisplayID?
@@ -48,6 +50,8 @@ final class PadSession {
     let settings: PadSettings
     let browser: MacBrowser
     @ObservationIgnored let pipeline = VideoRenderPipeline()
+    /// iPad 前鏡頭協作追蹤。
+    let handTracker = PadHandTracker()
     /// Pencil 引擎註冊，用來在 Mac 端解鎖（快揮完成、鎖定失敗）時重設自己的狀態並觸發筆身觸覺。
     @ObservationIgnored var onLockState: ((LockState) -> Void)?
     @ObservationIgnored private var warningTask: Task<Void, Never>?
@@ -77,6 +81,7 @@ final class PadSession {
             Task { @MainActor in self?.requestKeyframe() }
         }
         browser.onChange = { [weak self] in self?.autoConnectIfPossible() }
+        handTracker.send = { [weak self] frame in self?.send(.remoteHandObservation(frame)) }
     }
 
     // MARK: 使用者操作
@@ -207,7 +212,7 @@ final class PadSession {
             startVideo(offer)
         case .lockState(let state):
             applyLock(state)
-        case .windowSnapshot, .hello, .hover, .grab, .action, .requestKeyframe:
+        case .windowSnapshot, .hello, .hover, .grab, .action, .requestKeyframe, .remoteHandObservation:
             break
         }
     }
@@ -329,6 +334,7 @@ final class PadSession {
     func scenePhaseChanged(active: Bool) {
         isInForeground = active
         updateIdleTimer()
+        syncHandTracking()
         guard active else { return }
         // 回到前景：清掉可能已經失效的渲染佇列並要新的關鍵幀，避免黑屏。
         pipeline.flush()
@@ -355,6 +361,19 @@ final class PadSession {
             }
         } else {
             lockWarning = nil
+        }
+    }
+
+    // MARK: iPad 前鏡頭協作
+
+    /// 只有在「使用者打開了開關、已連線到 Mac、App 在前景」時才啟動前鏡頭；其他情況一律關閉。
+    func syncHandTracking() {
+        var connected = false
+        if case .connected = phase { connected = true }
+        if settings.cameraAssist && connected && isInForeground {
+            handTracker.start()
+        } else {
+            handTracker.stop()
         }
     }
 
