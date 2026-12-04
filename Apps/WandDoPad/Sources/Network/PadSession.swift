@@ -40,10 +40,17 @@ final class PadSession {
     /// Pencil 正在抓取視窗（給 HUD 與邊框顯示用）。
     private(set) var isGrabbed = false
     private(set) var lastEvent: String?
+    /// Mac 回報的鎖定狀態（Mac 是唯一真相來源）。
+    private(set) var lock = LockState.unlocked
+    /// 鎖定失敗等需要使用者注意的提示，數秒後自動消失。
+    private(set) var lockWarning: String?
 
     let settings: PadSettings
     let browser: MacBrowser
     @ObservationIgnored let pipeline = VideoRenderPipeline()
+    /// Pencil 引擎註冊，用來在 Mac 端解鎖（快揮完成、鎖定失敗）時重設自己的狀態並觸發筆身觸覺。
+    @ObservationIgnored var onLockState: ((LockState) -> Void)?
+    @ObservationIgnored private var warningTask: Task<Void, Never>?
 
     @ObservationIgnored private var control: NWConnection?
     @ObservationIgnored private var video: VideoClient?
@@ -198,6 +205,8 @@ final class PadSession {
             streamedDisplayID = snapshot.streamedDisplayID
         case .videoOffer(let offer):
             startVideo(offer)
+        case .lockState(let state):
+            applyLock(state)
         case .windowSnapshot, .hello, .hover, .grab, .action, .requestKeyframe:
             break
         }
@@ -281,6 +290,8 @@ final class PadSession {
         hasVideo = false
         fps = 0
         isGrabbed = false
+        lock = .unlocked
+        lockWarning = nil
         pipeline.reset()
         updateIdleTimer()
     }
@@ -327,6 +338,26 @@ final class PadSession {
         }
     }
 
+    // MARK: 鎖定狀態
+
+    private func applyLock(_ state: LockState) {
+        lock = state
+        isGrabbed = state.isLocked
+        onLockState?(state)
+
+        warningTask?.cancel()
+        if !state.isLocked, let message = state.message {
+            lockWarning = message
+            warningTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                guard !Task.isCancelled else { return }
+                self?.lockWarning = nil
+            }
+        } else {
+            lockWarning = nil
+        }
+    }
+
     // MARK: 主題
 
     private func applyTheme(_ newTheme: WandDoTheme) {
@@ -337,8 +368,15 @@ final class PadSession {
 
     // MARK: Pencil 輸出
 
-    var canSendPencilEvents: Bool {
+    /// 懸浮與觸控需要影像（才能把座標映射到 Mac 螢幕）。
+    var canSendPointerEvents: Bool {
         if case .connected = phase, hasVideo { return true }
+        return false
+    }
+
+    /// Squeeze 只需要連線：空中離屏捏合沒有座標，由 Mac 用光球位置決定。
+    var canSendSqueeze: Bool {
+        if case .connected = phase { return true }
         return false
     }
 

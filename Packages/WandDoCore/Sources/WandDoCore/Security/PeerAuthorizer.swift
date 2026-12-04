@@ -75,7 +75,7 @@ public extension ControlMessage {
     var isPadCommand: Bool {
         switch self {
         case .hover, .grab, .action, .requestKeyframe: return true
-        case .hello, .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer: return false
+        case .hello, .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer, .lockState: return false
         }
     }
 }
@@ -160,7 +160,7 @@ public struct PeerAuthorizer: Sendable {
                 return [.deliver(message)]
             case .hello:
                 return [.dropped(.duplicateHello)]
-            case .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer:
+            case .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer, .lockState:
                 return [.dropped(.unexpectedMessage)]
             }
 

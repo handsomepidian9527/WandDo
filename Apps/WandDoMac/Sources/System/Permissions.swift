@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 
 /// 權限檢查與「系統設定」捷徑。全部使用公開 API。
 enum Permissions {
@@ -7,6 +8,7 @@ enum Permissions {
         case accessibility
         case screenCapture
         case localNetwork
+        case camera
 
         var url: URL {
             switch self {
@@ -16,6 +18,8 @@ enum Permissions {
                 URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
             case .localNetwork:
                 URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!
+            case .camera:
+                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!
             }
         }
     }

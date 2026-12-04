@@ -30,6 +30,10 @@ struct ControlMessageTests {
         .videoOffer(VideoOffer(port: 53124, sessionToken: SessionToken(bytes: Data((0..<16).map(UInt8.init)))!,
                                displayId: 5, width: 2360, height: 1640, fps: 60, codec: .h264)),
         .requestKeyframe,
+        .grab(GrabEvent(phase: .began, position: nil, displayID: 5, timestamp: 20)),   // 筆在空中、沒有座標
+        .lockState(LockState(isLocked: true, appName: "Safari", windowTitle: "WandDo")),
+        .lockState(LockState(isLocked: false, message: "需要輔助使用權限", needsAccessibilityPermission: true)),
+        .lockState(LockState(isLocked: false, completedAction: .cast(toDisplay: 2))),
     ]
 
     @Test(arguments: samples)
@@ -56,6 +60,25 @@ struct ControlMessageTests {
         #expect(payload["displayId"] as? Int == 7)
         #expect(payload["width"] as? Int == 1920 && payload["height"] as? Int == 1080 && payload["fps"] as? Int == 60)
         #expect(payload["sessionToken"] as? String == Data(repeating: 0xAB, count: 16).base64EncodedString())
+    }
+
+    @Test func airSqueezeGrabOmitsPosition() throws {
+        let data = try ControlMessageCoder.encode(.grab(GrabEvent(phase: .began, position: nil, displayID: 3, timestamp: 1)))
+        let payload = try #require((JSONSerialization.jsonObject(with: data) as? [String: Any])?["payload"] as? [String: Any])
+        #expect(payload["position"] == nil)
+        if case .grab(let decoded) = try ControlMessageCoder.decode(data) { #expect(decoded.position == nil) } else { Issue.record("應解成 grab") }
+    }
+
+    @Test func lockStateToleratesMissingOptionalFields() throws {
+        let minimal = Data(#"{"type":"lockState","payload":{"isLocked":true}}"#.utf8)
+        #expect(try ControlMessageCoder.decode(minimal) == .lockState(LockState(isLocked: true)))
+
+        let partial = Data(#"{"type":"lockState","payload":{"isLocked":false,"appName":"Safari","completedAction":{"snapLeft":{}}}}"#.utf8)
+        #expect(try ControlMessageCoder.decode(partial) == .lockState(LockState(isLocked: false, appName: "Safari", completedAction: .snapLeft)))
+
+        // isLocked 仍是必要的
+        let broken = Data(#"{"type":"lockState","payload":{"appName":"Safari"}}"#.utf8)
+        #expect(throws: DecodingError.self) { try ControlMessageCoder.decode(broken) }
     }
 
     @Test func requestKeyframeHasNoPayload() throws {

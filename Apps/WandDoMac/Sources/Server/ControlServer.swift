@@ -106,6 +106,11 @@ final class ControlServer {
         broadcast(.themeChanged(newTheme))
     }
 
+    /// 把鎖定狀態同步給所有已核准的 iPad（HUD 顯示「已鎖定 App」或失敗原因，並觸發筆身觸覺）。
+    func broadcastLock(_ state: LockState) {
+        broadcast(.lockState(state))
+    }
+
     func broadcastDisplays() {
         broadcast(displaySnapshot())
     }
@@ -247,17 +252,17 @@ final class ControlServer {
     private func dispatch(_ command: ControlMessage) {
         switch command {
         case .hover(let event):
-            engine.hover(at: event.position, ended: event.phase == .ended)
+            engine.hover(at: event.position, ended: event.phase == .ended, source: .remote)
         case .grab(let event):
             switch event.phase {
-            case .began: engine.beginGrab(at: event.position, windowID: event.windowID)
+            case .began: engine.beginGrab(at: event.position, windowID: event.windowID)   // position 為 nil＝筆在空中，用光球位置
             case .ended, .cancelled: engine.endGrab()
             }
         case .action(let action):
             Task { await engine.perform(action.action, windowID: action.windowID) }
         case .requestKeyframe:
             video.requestKeyframe()
-        case .hello, .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer:
+        case .hello, .helloAck, .displaySnapshot, .windowSnapshot, .themeChanged, .videoOffer, .lockState:
             break   // 不是指令；Authorizer 不會送到這裡
         }
     }

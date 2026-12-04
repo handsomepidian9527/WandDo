@@ -21,9 +21,16 @@ final class VideoDisplayView: UIView, UIPencilInteractionDelegate {
         displayLayer.videoGravity = .resizeAspect   // 黑邊由 PencilCoordinateMapper 處理
         isAccessibilityElement = true
         accessibilityLabel = "Mac 螢幕串流"
-        accessibilityHint = "使用 Apple Pencil 懸浮瞄準視窗，捏筆身抓取，快速甩動排版或移到其他螢幕"
+        accessibilityHint = "用手指或 Apple Pencil 在玻璃上拖曳瞄準視窗，捏筆身鎖定，移動拖曳視窗，快速揮動排版或移到其他螢幕"
 
-        // 支援 iPad 懸浮：Apple Pencil 懸浮與指標（觸控板／滑鼠）都走這個。
+        // 觸碰玻璃（手指或 Apple Pencil 筆尖）拖曳：主要的 iPad 端瞄準方式。
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.allowedTouchTypes = [UITouch.TouchType.direct, .pencil].map { NSNumber(value: $0.rawValue) }
+        pan.cancelsTouchesInView = false
+        addGestureRecognizer(pan)
+
+        // 懸浮（Apple Pencil 約 1 公分內，或指標）：選配，預設關閉，由 PencilEngine 依設定決定是否處理。
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:))))
 
         // Pencil Pro 的 Squeeze。
@@ -35,7 +42,11 @@ final class VideoDisplayView: UIView, UIPencilInteractionDelegate {
     required init?(coder: NSCoder) { nil }
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
-        engine.hover(state: recognizer.state, location: recognizer.location(in: self), zOffset: recognizer.zOffset)
+        engine.pointer(.hover, state: recognizer.state, location: recognizer.location(in: self), zOffset: recognizer.zOffset)
+    }
+
+    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        engine.pointer(.touch, state: recognizer.state, location: recognizer.location(in: self))
     }
 
     // MARK: UIPencilInteractionDelegate

@@ -4,17 +4,17 @@ import Observation
 import WandDoCore
 
 enum GrabMode: String, CaseIterable, Identifiable {
+    /// 捏一下鎖定，之後可以拖曳或快揮；快揮完成會自動解鎖，也可以再捏一下放開。（預設）
+    case toggle
     /// 捏住期間抓取，放開時判定快甩。
     case hold
-    /// 捏一下鎖定，之後快甩立刻觸發；再捏一下取消。
-    case toggle
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .hold: "按住抓取"
-        case .toggle: "點一下鎖定"
+        case .toggle: "捏一下鎖定"
         }
     }
 }
@@ -32,6 +32,11 @@ final class PadSettings {
 
     var grabMode: GrabMode {
         didSet { defaults.set(grabMode.rawValue, forKey: Keys.grabMode) }
+    }
+
+    /// 以 Apple Pencil 懸浮（約 1 公分內）瞄準。預設關閉：觸碰玻璃與 Mac 鏡頭魔杖是主要的瞄準方式。
+    var hoverEnabled: Bool {
+        didSet { defaults.set(hoverEnabled, forKey: Keys.hoverEnabled) }
     }
 
     var flickSpeed: Double {
@@ -63,7 +68,8 @@ final class PadSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let defaultConfig = FlickConfiguration()
-        grabMode = defaults.string(forKey: Keys.grabMode).flatMap(GrabMode.init(rawValue:)) ?? .hold
+        grabMode = defaults.string(forKey: Keys.grabMode).flatMap(GrabMode.init(rawValue:)) ?? .toggle
+        hoverEnabled = defaults.object(forKey: Keys.hoverEnabled) as? Bool ?? false
         let flick = defaults.object(forKey: Keys.flickSpeed) as? Double ?? Double(defaultConfig.flickSpeed)
         let cast = defaults.object(forKey: Keys.castSpeed) as? Double ?? Double(defaultConfig.castSpeed)
         let flickValue = flick.clamped(to: Self.flickSpeedRange)
@@ -88,6 +94,7 @@ final class PadSettings {
 
     private enum Keys {
         static let grabMode = "wanddo.grabMode"
+        static let hoverEnabled = "wanddo.hoverEnabled"
         static let flickSpeed = "wanddo.flickSpeed"
         static let castSpeed = "wanddo.castSpeed"
         static let autoConnect = "wanddo.autoConnect"

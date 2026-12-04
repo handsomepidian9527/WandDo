@@ -19,22 +19,15 @@ actor AXWindowController {
         let frame: CGRect
     }
 
+    /// 拖曳期間快取的 AX 視窗，避免每次移動都重新掃描與配對。
+    private var dragElement: AXUIElement?
+
     /// - Parameters:
     ///   - window: 目標視窗（來自 `WindowScanner`）。
     ///   - siblings: 同一個 App 的視窗，維持 CGWindowList 的 z-order，用來配對 AX 視窗。
     func perform(_ plan: WindowActionPlan, window: WindowInfo, siblings: [WindowInfo]) -> Outcome {
         guard AXIsProcessTrusted() else { return .notTrusted }
-
-        let axWindows = standardWindows(pid: window.pid)
-        let cgEntries = siblings.filter { $0.pid == window.pid }
-            .map { CGWindowEntry(id: $0.id, pid: $0.pid, frame: $0.frame) }
-        let axEntries = axWindows.enumerated()
-            .map { AXWindowEntry(index: $0.offset, pid: window.pid, frame: $0.element.frame) }
-
-        guard let index = WindowMatcher.match(cgWindows: cgEntries, axWindows: axEntries)[window.id] else {
-            return .windowNotFound
-        }
-        let element = axWindows[index].element
+        guard let element = locate(window, siblings: siblings) else { return .windowNotFound }
 
         switch plan {
         case .minimize:
@@ -54,6 +47,40 @@ actor AXWindowController {
             _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
             return firstError == .success ? .done : .failed("移動視窗失敗（AXError \(firstError.rawValue)）")
         }
+    }
+
+    // MARK: 拖曳
+
+    /// 開始拖曳：找到並快取目標視窗的 AX 元素。
+    func beginDrag(window: WindowInfo, siblings: [WindowInfo]) -> Outcome {
+        guard AXIsProcessTrusted() else { return .notTrusted }
+        guard let element = locate(window, siblings: siblings) else { return .windowNotFound }
+        dragElement = element
+        _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        return .done
+    }
+
+    /// 只改位置、不改尺寸，所以可以高頻率呼叫。
+    func drag(to origin: CGPoint) {
+        guard let dragElement else { return }
+        _ = set(position: origin, on: dragElement)
+    }
+
+    func endDrag() {
+        dragElement = nil
+    }
+
+    // MARK: 定位
+
+    /// 以 `(position, size)` ±2pt 與同 PID 順序，把 CGWindowList 的視窗配對到 AX 標準視窗。
+    private func locate(_ window: WindowInfo, siblings: [WindowInfo]) -> AXUIElement? {
+        let axWindows = standardWindows(pid: window.pid)
+        let cgEntries = siblings.filter { $0.pid == window.pid }
+            .map { CGWindowEntry(id: $0.id, pid: $0.pid, frame: $0.frame) }
+        let axEntries = axWindows.enumerated()
+            .map { AXWindowEntry(index: $0.offset, pid: window.pid, frame: $0.element.frame) }
+        guard let index = WindowMatcher.match(cgWindows: cgEntries, axWindows: axEntries)[window.id] else { return nil }
+        return axWindows[index].element
     }
 
     // MARK: AX 讀寫

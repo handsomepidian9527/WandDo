@@ -54,7 +54,8 @@ struct HUDView: View {
     private var capsuleText: String {
         switch session.phase {
         case .connected(let mac):
-            session.hasVideo ? "\(mac)・\(session.fps) fps" : "\(mac)・等待畫面"
+            if session.lock.isLocked { "已鎖定 \(session.lock.appName ?? "視窗")" }
+            else { session.hasVideo ? "\(mac)・\(session.fps) fps" : "\(mac)・等待畫面" }
         case .connecting(let mac): "連線 \(mac)…"
         case .awaitingApproval: "等待 Mac 核准"
         case .reconnecting(let mac, let attempt, _): "重新連線 \(mac)（第 \(attempt) 次）"
@@ -65,7 +66,7 @@ struct HUDView: View {
 
     private var statusColor: Color {
         switch session.phase {
-        case .connected: session.hasVideo ? Color(session.theme.palette.accentStart) : Color.yellow
+        case .connected: session.lock.isLocked ? Color(session.theme.palette.highlight) : (session.hasVideo ? Color(session.theme.palette.accentStart) : Color.yellow)
         case .rejected: Color.red
         default: Color.orange
         }
@@ -88,10 +89,27 @@ struct HUDView: View {
             .accessibilityLabel("抓取模式")
             .onChange(of: settings.grabMode) { _, _ in onInteraction() }
 
-            Text(settings.grabMode == .hold ? "捏住筆身抓取視窗，放開時依最後 100ms 的甩動方向排版。" : "捏一下鎖定視窗，之後快甩就會觸發，再捏一下取消。")
+            Text(settings.grabMode == .toggle
+                 ? "捏一下鎖定（筆可以在空中）。移動就是拖曳視窗，快速揮動排版或拋到另一個螢幕並自動解鎖。再捏一下放開。"
+                 : "捏住筆身抓取視窗，移動拖曳，放開時依最後 100ms 的揮動方向排版。")
                 .font(.caption)
                 .foregroundStyle(HUDColors.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Toggle("懸浮瞄準（約 1 公分）", isOn: $settings.hoverEnabled)
+                .font(.footnote)
+                .foregroundStyle(HUDColors.primary)
+                .tint(Color(session.theme.palette.accentStart))
+                .accessibilityLabel("Apple Pencil 懸浮瞄準")
+                .accessibilityHint("預設關閉。手指或筆尖在玻璃上拖曳，或使用 Mac 鏡頭魔杖，都可以瞄準")
+                .onChange(of: settings.hoverEnabled) { _, _ in onInteraction() }
+
+            if let warning = session.lockWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(HUDColors.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             speedSlider(title: "Flick 速度門檻", value: $settings.flickSpeed, range: PadSettings.flickSpeedRange, label: "Flick 速度門檻")
             speedSlider(

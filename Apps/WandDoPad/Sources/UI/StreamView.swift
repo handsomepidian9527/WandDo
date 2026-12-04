@@ -31,6 +31,18 @@ struct StreamView: View {
 
             HUDView(session: session, settings: settings, isVisible: $hudVisible, onInteraction: wakeHUD)
 
+            if let warning = session.lockWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(HUDColors.primary)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(HUDColors.scrim, in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 24)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
             if showPencilHint {
                 Label("Apple Pencil 的「捏」目前設為忽略，請到 設定 > Apple Pencil 開啟。", systemImage: "info.circle")
                     .font(.footnote)
@@ -59,6 +71,7 @@ struct StreamView: View {
         .onChange(of: session.theme) { _, _ in wakeHUD() }
         .onChange(of: session.phase) { _, _ in wakeHUD() }
         .onChange(of: session.hasVideo) { _, _ in wakeHUD() }
+        .onChange(of: session.lock) { _, _ in wakeHUD() }
     }
 
     /// 顯示 HUD，並在沒有互動 3 秒後淡出。

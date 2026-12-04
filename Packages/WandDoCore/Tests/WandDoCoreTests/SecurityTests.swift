@@ -118,6 +118,8 @@ struct PeerAuthorizerTests {
         // Pad 不能自己塞 videoOffer（那是 Mac 發給 Pad 的）
         let offer = ControlMessage.videoOffer(VideoOffer(port: 1, sessionToken: .random(), displayId: 1, width: 2, height: 2, fps: 60))
         #expect(auth.receive(offer, isTrusted: trusting) == [.dropped(.unexpectedMessage)])
+        // 鎖定狀態只能由 Mac 發出；Pad 不能偽造
+        #expect(auth.receive(.lockState(LockState(isLocked: true, appName: "x")), isTrusted: trusting) == [.dropped(.unexpectedMessage)])
         #expect(auth.receive(hello(id: unknownID), isTrusted: trusting) == [.dropped(.duplicateHello)])
         #expect(auth.isTrusted)
     }

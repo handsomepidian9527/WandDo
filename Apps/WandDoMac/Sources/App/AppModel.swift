@@ -1,6 +1,13 @@
 import AppKit
+import AVFoundation
 import Observation
 import WandDoCore
+
+struct ActivityEntry: Identifiable {
+    let id = UUID()
+    let date = Date()
+    let text: String
+}
 
 /// 全 App 的狀態與元件組裝。
 @MainActor
@@ -30,9 +37,41 @@ final class AppModel {
     var streamDisplayPreference: DisplayID? {
         didSet {
             guard streamDisplayPreference != oldValue else { return }
-            Self.saveStreamPreference(streamDisplayPreference)
+            Self.save(streamDisplayPreference, key: Keys.streamDisplay)
             applyStreamDisplay(reoffer: true)
         }
+    }
+
+    // 鏡頭魔杖
+    var cameraEnabled: Bool {
+        didSet {
+            guard cameraEnabled != oldValue else { return }
+            UserDefaults.standard.set(cameraEnabled, forKey: Keys.cameraEnabled)
+            cameraEnabled ? camera.start() : camera.stop()
+        }
+    }
+    /// 手的移動範圍（佔鏡頭畫面的比例）。
+    var cameraReach: Double {
+        didSet { UserDefaults.standard.set(cameraReach, forKey: Keys.cameraReach); camera.reach = cameraReach }
+    }
+    /// 平滑度 0...1。
+    var cameraSmoothing: Double {
+        didSet { UserDefaults.standard.set(cameraSmoothing, forKey: Keys.cameraSmoothing); camera.smoothing = cameraSmoothing }
+    }
+    /// 鏡頭魔杖鎖定視窗後，快揮的速度門檻（Mac 螢幕點／秒）。
+    var cameraFlickSpeed: Double {
+        didSet {
+            UserDefaults.standard.set(cameraFlickSpeed, forKey: Keys.cameraFlick)
+            if cameraCastSpeed < cameraFlickSpeed + 300 { cameraCastSpeed = cameraFlickSpeed + 300 }
+            applyFlickConfiguration()
+        }
+    }
+    var cameraCastSpeed: Double {
+        didSet { UserDefaults.standard.set(cameraCastSpeed, forKey: Keys.cameraCast); applyFlickConfiguration() }
+    }
+    /// 鏡頭魔杖的瞄準範圍。nil = 所有螢幕。
+    var trackingDisplayPreference: DisplayID? {
+        didSet { Self.save(trackingDisplayPreference, key: Keys.trackingDisplay) }
     }
 
     private(set) var streamStatus = "未串流"
@@ -41,8 +80,16 @@ final class AppModel {
     private(set) var trustedDevices: [TrustedDevice] = []
     private(set) var isAccessibilityGranted = Permissions.isAccessibilityGranted
     private(set) var isScreenCaptureGranted = Permissions.isScreenCaptureGranted
+    private(set) var cameraAuthorization = CameraWandTracker.authorization
     private(set) var lastEvent = ""
+    private(set) var activity: [ActivityEntry] = []
     private(set) var displays: [DisplayInfo] = []
+    /// 目前鎖定的視窗描述（例如「已鎖定 Safari」）。nil 表示沒有鎖定。
+    private(set) var lockDescription: String?
+    /// 最近一次鎖定失敗或需要使用者處理的提示。
+    private(set) var lockWarning: String?
+
+    var isCameraGranted: Bool { cameraAuthorization == .authorized }
 
     // MARK: 元件
 
@@ -53,19 +100,38 @@ final class AppModel {
     @ObservationIgnored let server: ControlServer
     @ObservationIgnored let trustStore = TrustedDeviceStore()
     @ObservationIgnored let windows = WindowPresenter()
+    let camera = CameraWandTracker()
     @ObservationIgnored private(set) lazy var debug = DebugPreviewController(model: self)
     @ObservationIgnored private var permissionTimer: Timer?
     @ObservationIgnored private var started = false
 
+    private enum Keys {
+        static let streamDisplay = "wanddo.streamDisplayPreference"
+        static let trackingDisplay = "wanddo.trackingDisplayPreference"
+        static let cameraEnabled = "wanddo.cameraEnabled"
+        static let cameraReach = "wanddo.cameraReach"
+        static let cameraSmoothing = "wanddo.cameraSmoothing"
+        static let cameraFlick = "wanddo.cameraFlickSpeed"
+        static let cameraCast = "wanddo.cameraCastSpeed"
+    }
+
     private init() {
         let saved = WandDoTheme.load()
+        let defaults = UserDefaults.standard
         theme = saved
         displayMonitor = DisplayMonitor()
         overlay = MagicOrbOverlayController(displayMonitor: displayMonitor, theme: saved)
         engine = WandDoEngine(displayMonitor: displayMonitor, overlay: overlay)
         video = VideoStreamCoordinator(displayMonitor: displayMonitor)
         server = ControlServer(engine: engine, video: video, trustStore: trustStore, theme: saved)
-        streamDisplayPreference = Self.loadStreamPreference()
+
+        streamDisplayPreference = Self.load(Keys.streamDisplay)
+        trackingDisplayPreference = Self.load(Keys.trackingDisplay)
+        cameraEnabled = defaults.bool(forKey: Keys.cameraEnabled)
+        cameraReach = defaults.object(forKey: Keys.cameraReach) as? Double ?? 0.7
+        cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 0.5
+        cameraFlickSpeed = defaults.object(forKey: Keys.cameraFlick) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.flickSpeed)
+        cameraCastSpeed = defaults.object(forKey: Keys.cameraCast) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.castSpeed)
     }
 
     func start() {
@@ -84,10 +150,34 @@ final class AppModel {
         }
         video.onScreenCapturePermissionNeeded = { [weak self] in
             guard let self else { return }
-            windows.showSettings(model: self)
+            windows.showConsole(model: self)
         }
-        engine.onEvent = { [weak self] in self?.lastEvent = $0 }
+        engine.onEvent = { [weak self] message in
+            guard let self else { return }
+            lastEvent = message
+            activity.insert(ActivityEntry(text: message), at: 0)
+            if activity.count > 40 { activity.removeLast(activity.count - 40) }
+        }
+        engine.onLockChange = { [weak self] state in
+            guard let self else { return }
+            lockDescription = state.isLocked ? "已鎖定 \(state.appName ?? "視窗")" : nil
+            lockWarning = state.isLocked ? nil : state.message
+            server.broadcastLock(state)   // iPad 的 HUD 同步顯示
+        }
         server.onChange = { [weak self] in self?.syncFromServer() }
+
+        camera.boundsProvider = { [weak self] in self?.trackingBounds ?? .zero }
+        camera.onPoint = { [weak self] point in
+            guard let self else { return }
+            if let point {
+                engine.hover(at: point, source: .local)
+            } else if let last = engine.lastPointer {
+                engine.hover(at: last, ended: true)   // 手離開：光球 1 秒後淡出
+            }
+        }
+        camera.reach = cameraReach
+        camera.smoothing = cameraSmoothing
+        applyFlickConfiguration()
 
         displays = displayMonitor.displays
         video.selectedDisplayID = effectiveStreamDisplayID
@@ -98,11 +188,13 @@ final class AppModel {
             MainActor.assumeIsolated { self?.refreshPermissions() }
         }
 
-        if !isAccessibilityGranted { windows.showSettings(model: self) }
+        if cameraEnabled { camera.start() }
+        windows.showConsole(model: self)   // 啟動時一律顯示主控台
         if CommandLine.arguments.contains("--debug-preview") { isDebugPreviewOn = true }
     }
 
     func stop() {
+        camera.stop()   // 關閉鏡頭，綠燈熄滅
         video.stopAll()
         server.stop()
         overlay.hideImmediately()
@@ -119,6 +211,11 @@ final class AppModel {
     private func refreshPermissions() {
         isAccessibilityGranted = Permissions.isAccessibilityGranted
         isScreenCaptureGranted = Permissions.isScreenCaptureGranted
+        cameraAuthorization = CameraWandTracker.authorization
+        // 使用者在系統設定撤銷相機權限時，立刻停掉並反映在開關上。
+        if cameraEnabled, cameraAuthorization == .denied || cameraAuthorization == .restricted {
+            camera.revokeDueToPermission()
+        }
     }
 
     var statusLine: String {
@@ -126,6 +223,38 @@ final class AppModel {
             return connectedDevices.count > 1 ? "已連線：\(first) 等 \(connectedDevices.count) 台" : "已連線：\(first)"
         }
         return serverStatus
+    }
+
+    // MARK: 鏡頭魔杖
+
+    /// 鏡頭魔杖把手的位置映射到哪一塊範圍：指定的螢幕，或所有螢幕的聯集。
+    var trackingBounds: CGRect {
+        if let id = trackingDisplayPreference, let display = displays.first(where: { $0.id == id }) { return display.bounds }
+        return QuartzGeometry.unionBounds(of: displays) ?? .zero
+    }
+
+    var cameraStatusText: String {
+        switch camera.status {
+        case .off: "已關閉"
+        case .starting: "啟動中…"
+        case .searching: "鏡頭已開啟，請把握著 Apple Pencil 的手舉到鏡頭前"
+        case .tracking: "追蹤中"
+        case .denied: "尚未允許相機權限"
+        case .noCamera: "找不到可用的鏡頭"
+        case .failed(let message): "無法啟動：\(message)"
+        }
+    }
+
+    private func applyFlickConfiguration() {
+        var configuration = WandDoEngine.defaultLocalFlickConfiguration
+        configuration.flickSpeed = CGFloat(cameraFlickSpeed)
+        configuration.castSpeed = CGFloat(cameraCastSpeed)
+        engine.flickConfiguration = configuration
+    }
+
+    func resetCameraFlickSpeeds() {
+        cameraFlickSpeed = Double(WandDoEngine.defaultLocalFlickConfiguration.flickSpeed)
+        cameraCastSpeed = Double(WandDoEngine.defaultLocalFlickConfiguration.castSpeed)
     }
 
     // MARK: 串流目標
@@ -162,15 +291,13 @@ final class AppModel {
         return true
     }
 
-    private static let streamPreferenceKey = "wanddo.streamDisplayPreference"
-
-    private static func loadStreamPreference() -> DisplayID? {
-        let raw = UserDefaults.standard.integer(forKey: streamPreferenceKey)
+    private static func load(_ key: String) -> DisplayID? {
+        let raw = UserDefaults.standard.integer(forKey: key)
         return raw > 0 ? DisplayID(raw) : nil
     }
 
-    private static func saveStreamPreference(_ id: DisplayID?) {
-        if let id { UserDefaults.standard.set(Int(id), forKey: streamPreferenceKey) } else { UserDefaults.standard.removeObject(forKey: streamPreferenceKey) }
+    private static func save(_ id: DisplayID?, key: String) {
+        if let id { UserDefaults.standard.set(Int(id), forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     func forgetDevice(_ device: TrustedDevice) {

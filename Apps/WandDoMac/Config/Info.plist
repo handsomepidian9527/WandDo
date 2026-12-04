@@ -25,7 +25,9 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key>
-	<true/>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>WandDo 用 Mac 的前置鏡頭在本機即時偵測你握著 Apple Pencil 的手的位置，讓螢幕上的魔法光球跟著你的手移動。影像只在這台 Mac 的記憶體中逐幀處理，不會錄影、儲存或上傳。</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_wanddo._tcp</string>

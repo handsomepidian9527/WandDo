@@ -5,5 +5,8 @@
 	<!-- WandDo 必須控制其他 App 的視窗（Accessibility），無法在 App Sandbox 內運作。 -->
 	<key>com.apple.security.app-sandbox</key>
 	<false/>
+	<!-- 啟用 Hardened Runtime 時，存取相機（鏡頭魔杖追蹤）需要這個權利。 -->
+	<key>com.apple.security.device.camera</key>
+	<true/>
 </dict>
 </plist>

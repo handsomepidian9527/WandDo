@@ -1,0 +1,58 @@
+import CoreGraphics
+import Foundation
+
+/// 前置鏡頭看到的手 → Mac 螢幕座標。
+public enum CameraPointMapper {
+
+    /// 預設的有效區域（鏡射、由上而下的正規化座標）。
+    /// 手很少會舉到畫面邊緣，所以只取中間一塊對應到整個螢幕，才碰得到螢幕四個角落。
+    public static let defaultActiveRegion = CGRect(x: 0.15, y: 0.2, width: 0.7, height: 0.6)
+
+    /// - Parameters:
+    ///   - visionPoint: Vision 座標（原點在左下，0...1，影像未鏡射）。
+    ///   - activeRegion: 鏡射後、由上而下座標系中的有效區域。
+    ///   - mirrored: 前置鏡頭必須鏡射：使用者的手往右移，影像裡的手往左移，要翻回來。
+    /// - Returns: 螢幕正規化座標（原點在左上，0...1，已夾緊）。
+    public static func screenPoint(visionPoint: CGPoint, activeRegion: CGRect = defaultActiveRegion, mirrored: Bool = true) -> CGPoint {
+        let x = mirrored ? 1 - visionPoint.x : visionPoint.x
+        let y = 1 - visionPoint.y   // Vision 原點在左下，螢幕原點在左上
+        guard activeRegion.width > 0, activeRegion.height > 0 else { return CGPoint(x: clamp(x), y: clamp(y)) }
+        return CGPoint(
+            x: clamp((x - activeRegion.minX) / activeRegion.width),
+            y: clamp((y - activeRegion.minY) / activeRegion.height)
+        )
+    }
+
+    /// 正規化螢幕座標 → Quartz 全域座標。
+    public static func quartzPoint(normalized: CGPoint, in bounds: CGRect) -> CGPoint {
+        CGPoint(x: bounds.minX + normalized.x * bounds.width, y: bounds.minY + normalized.y * bounds.height)
+    }
+
+    private static func clamp(_ v: CGFloat) -> CGFloat { min(max(v, 0), 1) }
+}
+
+/// 從手部關鍵點決定「魔杖位置」。
+///
+/// 握筆時食指與拇指捏著筆身，兩個指尖的中點最接近握筆中心，也最穩定；
+/// 只有其中一個可信時退回單一指尖。
+public enum WandPointSelector {
+    public struct Joint: Sendable, Equatable {
+        public var point: CGPoint
+        public var confidence: Float
+        public init(point: CGPoint, confidence: Float) {
+            self.point = point
+            self.confidence = confidence
+        }
+    }
+
+    public static func select(indexTip: Joint?, thumbTip: Joint?, minConfidence: Float = 0.3) -> CGPoint? {
+        let index = indexTip.flatMap { $0.confidence >= minConfidence ? $0.point : nil }
+        let thumb = thumbTip.flatMap { $0.confidence >= minConfidence ? $0.point : nil }
+        switch (index, thumb) {
+        case let (i?, t?): return CGPoint(x: (i.x + t.x) / 2, y: (i.y + t.y) / 2)
+        case let (i?, nil): return i
+        case let (nil, t?): return t
+        default: return nil
+        }
+    }
+}

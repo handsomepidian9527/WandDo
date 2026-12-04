@@ -7,7 +7,7 @@ struct DebugPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("把滑鼠移到要測試的視窗上，光球會跟著滑鼠，視窗會亮起外框。再按下面的按鈕排版。")
+            Text("把滑鼠移到要測試的視窗上，光球會跟著滑鼠，視窗會亮起外框。按「抓取」鎖定後，移動滑鼠會拖曳視窗，快速揮動會排版；也可以按下面的按鈕。")
                 .font(.callout)
                 .foregroundStyle(WandDoSettingsColors.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)

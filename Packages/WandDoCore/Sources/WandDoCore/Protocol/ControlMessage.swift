@@ -14,11 +14,13 @@ public enum ControlMessage: Sendable, Equatable {
     case videoOffer(VideoOffer)
     /// Pad → Mac：請求立刻輸出一個 IDR 關鍵幀（解碼錯誤、重新對齊時使用）。
     case requestKeyframe
+    /// Mac → Pad：視窗鎖定狀態（鎖定、解鎖、鎖定失敗的原因）。
+    case lockState(LockState)
 }
 
 extension ControlMessage: Codable {
     private enum Kind: String, Codable {
-        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged, videoOffer, requestKeyframe
+        case hello, helloAck, displaySnapshot, windowSnapshot, hover, grab, action, themeChanged, videoOffer, requestKeyframe, lockState
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -44,6 +46,7 @@ extension ControlMessage: Codable {
         case .themeChanged: self = .themeChanged(try container.decode(WandDoTheme.self, forKey: .payload))
         case .videoOffer: self = .videoOffer(try container.decode(VideoOffer.self, forKey: .payload))
         case .requestKeyframe: self = .requestKeyframe
+        case .lockState: self = .lockState(try container.decode(LockState.self, forKey: .payload))
         }
     }
 
@@ -60,6 +63,7 @@ extension ControlMessage: Codable {
         case .themeChanged(let v): try container.encode(Kind.themeChanged, forKey: .type); try container.encode(v, forKey: .payload)
         case .videoOffer(let v): try container.encode(Kind.videoOffer, forKey: .type); try container.encode(v, forKey: .payload)
         case .requestKeyframe: try container.encode(Kind.requestKeyframe, forKey: .type)
+        case .lockState(let v): try container.encode(Kind.lockState, forKey: .type); try container.encode(v, forKey: .payload)
         }
     }
 }

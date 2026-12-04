@@ -2,12 +2,23 @@ import AppKit
 import WandDoCore
 
 /// Hover / Grab / Action 的實際執行者。
-/// Pad 連線（`ControlServer`）與本機 Debug 預覽都呼叫同一組方法，所以 Debug 測到的就是真實路徑。
+/// Pad 連線（`ControlServer`）、鏡頭魔杖與本機 Debug 預覽都呼叫同一組方法。
 ///
 /// 注意：這裡**不做授權檢查**。授權由 `PeerAuthorizer` 在 `ControlServer` 把關，
 /// 未核准的連線指令永遠到不了這一層。
 @MainActor
 final class WandDoEngine {
+    /// 指標位置的來源。快揮由「產生位置的那一端」判定，避免同一個動作被判定兩次。
+    enum InputSource {
+        /// Mac 本機：鏡頭魔杖或滑鼠。快揮在 Mac 判定。
+        case local
+        /// iPad 觸控／懸浮。快揮在 iPad 判定，並以 `action` 訊息送來。
+        case remote
+    }
+
+    private static let dragRate = 50.0         // Hz，介於 30–60
+    private static let flickArmDelay = 0.25    // 鎖定後的緩衝：避免捏筆當下的手抖被誤判為快揮
+
     let displayMonitor: DisplayMonitor
     let scanner: WindowScanner
     let overlay: MagicOrbOverlayController
@@ -15,14 +26,42 @@ final class WandDoEngine {
 
     private(set) var hovered: WindowInfo?
     private(set) var grabbed: WindowInfo?
+    /// 最近一次指標位置（任何來源）。空中捏合沒有座標時，就用它決定要鎖哪個視窗。
+    private(set) var lastPointer: CGPoint?
     private var lastTarget: WindowInfo?
     private var lastTargetTime = Date.distantPast
-    /// 沒有抓取時，上一個 Hover 目標可被 Action 使用的秒數。
-    /// 快甩抬筆後 Hover 會中斷，Action 稍後才到，所以需要保留。Debug 預覽會設為無限。
+    /// 沒有抓取時，上一個 Hover 目標可被 Action 使用的秒數。Debug 預覽會設為無限。
     var targetTTL: TimeInterval = 3
 
-    /// 人類可讀的事件訊息（給 Debug 面板與選單顯示）。
+    // 拖曳
+    private var drag: WindowDragSession?
+    private var dragStartDisplay: DisplayID?
+    private var dragLimiter = RateLimiter(hertz: WandDoEngine.dragRate)
+    private var pendingOrigin: CGPoint?
+    private var lastOrigin: CGPoint?
+    private var dragInFlight = false
+    private var trailingFlush: Task<Void, Never>?
+
+    // 本機快揮判定
+    var flickConfiguration = WandDoEngine.defaultLocalFlickConfiguration {
+        didSet { localTracker.configuration = flickConfiguration }
+    }
+    private var localTracker = FlickTracker(configuration: WandDoEngine.defaultLocalFlickConfiguration)
+    private var flickArmedAt: TimeInterval = 0
+
+    /// 本機（Mac 螢幕座標）的預設門檻。單位是 Quartz 點／秒，和 iPad 的視圖點不同。
+    static let defaultLocalFlickConfiguration: FlickConfiguration = {
+        var c = FlickConfiguration()
+        c.flickSpeed = 1500
+        c.castSpeed = 3500
+        c.minimumDistance = 150
+        return c
+    }()
+
+    /// 人類可讀的事件訊息（動作紀錄）。
     var onEvent: ((String) -> Void)?
+    /// 鎖定狀態改變（含失敗原因）。會被同步給 iPad 與主控台。
+    var onLockChange: ((LockState) -> Void)?
 
     init(displayMonitor: DisplayMonitor, overlay: MagicOrbOverlayController) {
         self.displayMonitor = displayMonitor
@@ -46,45 +85,208 @@ final class WandDoEngine {
 
     // MARK: Hover
 
-    func hover(at position: CGPoint, ended: Bool = false) {
+    func hover(at position: CGPoint, ended: Bool = false, source: InputSource = .local) {
         guard position.isFinite else { return }
         if ended {
+            // 抓著視窗時不要讓光球淡出。
+            if grabbed == nil { overlay.hoverEnded() }
+            return
+        }
+        lastPointer = position
+        let now = ProcessInfo.processInfo.systemUptime
+
+        // 已鎖定：視窗跟著指標走。
+        if let drag, var current = grabbed {
+            current.frame = drag.frame(for: position)
+            grabbed = current
+            updateDrag(origin: drag.origin(for: position), now: now)
+            overlay.show(orbAt: position, highlight: current.frame, grabbed: true)
+            if source == .local { evaluateLocalFlick(at: position, now: now) }
+            return
+        }
+
+        let window = scanner.topWindow(at: position)
+        hovered = window
+        if let window { remember(window) }
+        overlay.show(orbAt: position, highlight: window?.frame, grabbed: false)
+    }
+
+    // MARK: 鎖定（Squeeze）
+
+    /// - Parameter position: 抓取位置。nil 代表筆在空中沒有座標，使用最近一次光球（鏡頭魔杖）瞄準的位置。
+    func beginGrab(at position: CGPoint?, windowID: WindowID? = nil) {
+        if grabbed != nil { return }   // 已鎖定（重複的 Squeeze）
+
+        guard Permissions.isAccessibilityGranted else {
+            Permissions.promptAccessibility()
+            fail("需要「輔助使用」權限才能鎖定與移動視窗", needsAccessibility: true)
+            return
+        }
+        guard let point = position ?? lastPointer else {
+            fail("還沒有光球位置：請先用鏡頭魔杖或滑鼠瞄準一個視窗")
+            return
+        }
+        scanner.invalidate()
+        guard let target = windowID.flatMap({ scanner.window(id: $0) }) ?? scanner.topWindow(at: point) else {
+            fail("光球下方沒有可鎖定的視窗")
+            return
+        }
+
+        let session = WindowDragSession(windowFrame: target.frame, grabPoint: point)
+        grabbed = target
+        drag = session
+        dragStartDisplay = target.displayID
+        dragLimiter.reset()
+        pendingOrigin = nil
+        lastOrigin = target.frame.origin
+        localTracker.configuration = flickConfiguration
+        localTracker.begin()
+        flickArmedAt = ProcessInfo.processInfo.systemUptime + Self.flickArmDelay
+        remember(target)
+
+        overlay.show(orbAt: point, highlight: target.frame, grabbed: true)
+        emit("鎖定：\(describe(target))")
+        onLockChange?(LockState(isLocked: true, appName: target.ownerName, windowTitle: target.title))
+
+        // AX 元素在背景配對；失敗就立刻解鎖並說明原因。
+        let siblings = scanner.windows(maxAge: 1).filter { $0.pid == target.pid }
+        Task {
+            switch await ax.beginDrag(window: target, siblings: siblings) {
+            case .done: break
+            case .notTrusted:
+                abortGrab("需要「輔助使用」權限才能移動視窗", needsAccessibility: true)
+            case .windowNotFound:
+                abortGrab("\(target.ownerName) 的這個視窗無法被控制（可能不是標準視窗）")
+            case .failed(let message):
+                abortGrab(message)
+            }
+        }
+    }
+
+    /// 放開視窗（再捏一下、放開筆身、手離開、或連線中斷）。
+    func endGrab() {
+        guard let window = grabbed else {
             overlay.hoverEnded()
             return
         }
-        let window = scanner.topWindow(at: position)
-        hovered = window
-        if let window, grabbed == nil { remember(window) }
-
-        // 抓取中維持高亮在被抓的視窗上，並刷新它的最新 frame。
-        if let current = grabbed {
-            grabbed = scanner.window(id: current.id) ?? current
-        }
-        overlay.show(orbAt: position, highlight: (grabbed ?? window)?.frame, grabbed: grabbed != nil)
+        finishDrag(of: window, completedAction: nil, wasDragging: drag != nil)
+        emit("放開：\(describe(window))")
+        overlay.hoverEnded()
     }
 
-    // MARK: Grab（Squeeze）
-
-    func beginGrab(at position: CGPoint, windowID: WindowID? = nil) {
-        guard position.isFinite else { return }
-        scanner.invalidate()
-        let target = windowID.flatMap { scanner.window(id: $0) } ?? scanner.topWindow(at: position) ?? hovered
-        grabbed = target
-        if let target { remember(target) }
-        overlay.show(orbAt: position, highlight: target?.frame, grabbed: true)
-        emit(target.map { "抓取：\(describe($0))" } ?? "抓取：游標下沒有視窗")
-    }
-
-    /// 放開後保留目標一小段時間，讓稍後才到達的 Action 仍能找到它。
-    func endGrab() {
-        if let grabbed { remember(grabbed) }
+    private func abortGrab(_ message: String, needsAccessibility: Bool = false) {
+        guard grabbed != nil else { return }
+        clearDragState()
         grabbed = nil
         overlay.hoverEnded()
+        fail(message, needsAccessibility: needsAccessibility)
+    }
+
+    private func fail(_ message: String, needsAccessibility: Bool = false) {
+        emit(message)
+        onLockChange?(LockState(isLocked: false, message: message, needsAccessibilityPermission: needsAccessibility))
+    }
+
+    // MARK: 拖曳
+
+    private func updateDrag(origin: CGPoint, now: TimeInterval) {
+        pendingOrigin = origin
+        lastOrigin = origin
+        if dragLimiter.shouldFire(at: now) {
+            pumpDrag()
+        } else {
+            scheduleTrailingFlush()   // 指標停下來時，補送最後一個位置
+        }
+    }
+
+    private func pumpDrag() {
+        guard !dragInFlight, let origin = pendingOrigin else { return }
+        pendingOrigin = nil
+        dragInFlight = true
+        Task {
+            await ax.drag(to: origin)
+            dragInFlight = false
+            if pendingOrigin != nil { pumpDrag() }
+        }
+    }
+
+    private func scheduleTrailingFlush() {
+        trailingFlush?.cancel()
+        trailingFlush = Task {
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled else { return }
+            pumpDrag()
+        }
+    }
+
+    private func clearDragState() {
+        trailingFlush?.cancel()
+        pendingOrigin = nil
+        drag = nil
+        localTracker.cancel()
+    }
+
+    /// 結束拖曳：送出最後位置，必要時修正跨螢幕造成的尺寸鉗制，然後解鎖。
+    /// - Parameter wasDragging: 還在拖曳中。若 iPad 已經送來排版／Cast 並停止了拖曳，就不能再把視窗移回拖曳的最後位置。
+    private func finishDrag(of window: WindowInfo, completedAction: WindowAction?, wasDragging: Bool) {
+        let finalOrigin = wasDragging ? lastOrigin : nil
+        let startDisplay = dragStartDisplay
+        clearDragState()
+        grabbed = nil
+        remember(window)
+        onLockChange?(LockState(isLocked: false, appName: window.ownerName, windowTitle: window.title, completedAction: completedAction))
+
+        Task {
+            if let finalOrigin { await ax.drag(to: finalOrigin) }
+            await ax.endDrag()
+            guard wasDragging else { return }
+            await fixSizeAfterDrop(window: window, startDisplay: startDisplay)
+        }
+    }
+
+    /// 視窗被拖到不同解析度的螢幕後，依 `Size → Position → Size` 讓它完整落在目標螢幕內。
+    private func fixSizeAfterDrop(window: WindowInfo, startDisplay: DisplayID?) async {
+        try? await Task.sleep(for: .milliseconds(60))
+        scanner.invalidate()
+        let windows = scanner.windows(maxAge: 0)
+        guard let current = windows.first(where: { $0.id == window.id }),
+              let target = QuartzGeometry.display(mostlyContaining: current.frame, in: displayMonitor.displays),
+              target.id != startDisplay
+        else { return }
+        let plan = WindowMovePlan(desiredFrame: current.frame, targetBounds: target.visibleBounds)
+        _ = await ax.perform(.move(plan), window: current, siblings: windows.filter { $0.pid == current.pid })
+    }
+
+    // MARK: 本機快揮
+
+    private func evaluateLocalFlick(at position: CGPoint, now: TimeInterval) {
+        guard now >= flickArmedAt, let window = grabbed else { return }
+        localTracker.record(VelocitySample(time: now, position: position))
+        guard let result = localTracker.peek(now: now, castTargets: castTargets(for: window)) else { return }
+
+        // 先停止拖曳，再執行排版／Cast，最後自動解鎖。
+        clearDragState()
+        grabbed = nil
+        Task {
+            await ax.endDrag()
+            await perform(result.action, windowID: window.id)
+            onLockChange?(LockState(isLocked: false, appName: window.ownerName, windowTitle: window.title, completedAction: result.action))
+        }
+    }
+
+    private func castTargets(for window: WindowInfo) -> [FlickDirection: DisplayID] {
+        guard let display = QuartzGeometry.display(mostlyContaining: window.frame, in: displayMonitor.displays) else { return [:] }
+        return QuartzGeometry.neighborDisplays(of: display.id, in: displayMonitor.displays)
     }
 
     // MARK: Action
 
     func perform(_ action: WindowAction, windowID: WindowID? = nil) async {
+        // iPad 端判定的快揮：先停止拖曳，避免和排版互相搶位置。
+        if grabbed != nil, drag != nil {
+            clearDragState()
+            await ax.endDrag()
+        }
         scanner.invalidate()
         let windows = scanner.windows(maxAge: 0)
         guard let target = windowID.flatMap({ id in windows.first { $0.id == id } })
@@ -105,6 +307,7 @@ final class WandDoEngine {
         case .notTrusted:
             Permissions.promptAccessibility()
             emit("需要「輔助使用」權限才能移動視窗")
+            onLockChange?(LockState(isLocked: false, message: "需要「輔助使用」權限", needsAccessibilityPermission: true))
             return
         case .windowNotFound:
             emit("找不到可控制的視窗（\(target.ownerName) 可能不是標準視窗）")
@@ -120,7 +323,7 @@ final class WandDoEngine {
         scanner.invalidate()
         let updated = scanner.window(id: target.id)
         let finalFrame = updated?.frame ?? target.frame
-        if let updated { remember(updated); if grabbed != nil { grabbed = updated } }
+        if let updated { remember(updated) }
 
         let center = CGPoint(x: finalFrame.midX, y: finalFrame.midY)
         if case .cast = action {
@@ -152,9 +355,9 @@ final class WandDoEngine {
         overlay.show(orbAt: CGPoint(x: main.bounds.midX, y: main.bounds.midY), highlight: nil, grabbed: false)
     }
 
-    /// 連線中斷等情況：清掉抓取狀態。
+    /// 連線中斷等情況：放開視窗並清掉狀態。
     func reset() {
-        grabbed = nil
+        if grabbed != nil { endGrab() }
         hovered = nil
         overlay.hoverEnded()
     }

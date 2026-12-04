@@ -23,6 +23,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { AppModel.shared.start() }
     }
 
+    /// 關閉主控台視窗後 App 仍常駐選單列。
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// 點 Dock 圖示：叫回主控台。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            let model = AppModel.shared
+            model.windows.showConsole(model: model)
+        }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppModel.shared.stop() }
     }
@@ -32,11 +44,14 @@ struct MenuContent: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        Text(model.statusLine)
+        Text(model.lockDescription ?? model.statusLine)
         Text(model.streamStatus)
 
+        Button("打開主控台…") { model.windows.showConsole(model: model) }
+            .keyboardShortcut("0")
+
         if !model.isScreenCaptureGranted {
-            Button("需要螢幕錄製權限…") { model.windows.showSettings(model: model) }
+            Button("需要螢幕錄製權限…") { model.windows.showConsole(model: model) }
                 .accessibilityHint("串流副螢幕給 iPad 前必須授權")
         }
 
@@ -64,6 +79,9 @@ struct MenuContent: View {
         .pickerStyle(.inline)
         .accessibilityLabel("光球主題")
 
+        Toggle("鏡頭魔杖追蹤", isOn: $model.cameraEnabled)
+            .accessibilityHint("用 Mac 前置鏡頭在本機追蹤握筆的手，關閉時鏡頭綠燈立即熄滅")
+
         Toggle("Debug 預覽模式", isOn: $model.isDebugPreviewOn)
             .accessibilityHint("在本機用滑鼠測試光球、視窗高亮與排版，不需要連線 iPad")
 
@@ -78,8 +96,6 @@ struct MenuContent: View {
             }
         }
 
-        Button("權限與設定…") { model.windows.showSettings(model: model) }
-            .keyboardShortcut(",")
 
         Divider()
 

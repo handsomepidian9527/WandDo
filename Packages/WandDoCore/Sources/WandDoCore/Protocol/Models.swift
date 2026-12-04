@@ -220,7 +220,9 @@ public enum GrabPhase: String, Sendable, Codable, Equatable {
 
 public struct GrabEvent: Sendable, Codable, Equatable {
     public var phase: GrabPhase
-    public var position: CGPoint
+    /// 抓取位置（Quartz 全域座標）。nil 代表「筆在空中、沒有螢幕座標」，
+    /// 由 Mac 使用目前光球（鏡頭魔杖）所瞄準的位置。
+    public var position: CGPoint?
     public var displayID: DisplayID
     /// Pad 已知目標時填入。nil 時由 Mac 依 `position` 判定。
     public var windowID: WindowID?
@@ -228,7 +230,7 @@ public struct GrabEvent: Sendable, Codable, Equatable {
 
     public init(
         phase: GrabPhase,
-        position: CGPoint,
+        position: CGPoint?,
         displayID: DisplayID,
         windowID: WindowID? = nil,
         timestamp: TimeInterval
@@ -259,5 +261,53 @@ public struct ActionCommand: Sendable, Codable, Equatable {
         self.action = action
         self.windowID = windowID
         self.timestamp = timestamp
+    }
+}
+
+
+/// Mac → Pad：目前的視窗鎖定狀態。Mac 是唯一的真相來源，
+/// 因為快揮解鎖、鎖定失敗（例如缺少輔助使用權限）都發生在 Mac 端。
+public struct LockState: Sendable, Codable, Equatable {
+    public var isLocked: Bool
+    public var appName: String?
+    public var windowTitle: String?
+    /// 給使用者看的提示，例如鎖定失敗的原因。
+    public var message: String?
+    /// 缺少輔助使用權限，需要使用者到系統設定開啟。
+    public var needsAccessibilityPermission: Bool
+    /// 這次解鎖是因為完成了排版或 Cast；Pad 據此觸發筆身觸覺。一般解鎖為 nil。
+    public var completedAction: WindowAction?
+
+    public init(
+        isLocked: Bool,
+        appName: String? = nil,
+        windowTitle: String? = nil,
+        message: String? = nil,
+        needsAccessibilityPermission: Bool = false,
+        completedAction: WindowAction? = nil
+    ) {
+        self.isLocked = isLocked
+        self.appName = appName
+        self.windowTitle = windowTitle
+        self.message = message
+        self.needsAccessibilityPermission = needsAccessibilityPermission
+        self.completedAction = completedAction
+    }
+
+    public static let unlocked = LockState(isLocked: false)
+
+    private enum CodingKeys: String, CodingKey {
+        case isLocked, appName, windowTitle, message, needsAccessibilityPermission, completedAction
+    }
+
+    /// 只有 `isLocked` 是必要的。其餘欄位缺少時使用預設值，避免版本差異讓整條連線因為解碼失敗而中斷。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isLocked = try c.decode(Bool.self, forKey: .isLocked)
+        appName = try c.decodeIfPresent(String.self, forKey: .appName)
+        windowTitle = try c.decodeIfPresent(String.self, forKey: .windowTitle)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        needsAccessibilityPermission = try c.decodeIfPresent(Bool.self, forKey: .needsAccessibilityPermission) ?? false
+        completedAction = try c.decodeIfPresent(WindowAction.self, forKey: .completedAction)
     }
 }

@@ -1,26 +1,27 @@
 import AppKit
 import SwiftUI
 
-/// 開啟設定視窗。MenuBar App（LSUIElement）預設不會有前景視窗，需要主動 activate。
+/// 主控台視窗。關閉視窗後 App 仍常駐（選單列與 Dock），再次點擊 Dock 或選單即可叫回。
 @MainActor
 final class WindowPresenter {
-    private var settingsWindow: NSWindow?
+    private var consoleWindow: NSWindow?
 
-    func showSettings(model: AppModel) {
-        if settingsWindow == nil {
+    func showConsole(model: AppModel) {
+        if consoleWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
-                styleMask: [.titled, .closable, .miniaturizable],
+                contentRect: NSRect(x: 0, y: 0, width: 640, height: 780),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
-            window.title = "WandDo 權限與設定"
+            window.title = "WandDo 主控台"
             window.isReleasedWhenClosed = false
-            window.contentViewController = NSHostingController(rootView: SettingsView(model: model))
+            window.contentViewController = NSHostingController(rootView: ConsoleView(model: model))
+            window.setContentSize(NSSize(width: 640, height: 780))
             window.center()
-            settingsWindow = window
+            consoleWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        consoleWindow?.makeKeyAndOrderFront(nil)
     }
 }
