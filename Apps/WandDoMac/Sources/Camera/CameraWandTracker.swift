@@ -37,7 +37,8 @@ final class CameraWandTracker {
 
     /// 每一幀偵測到的手（可能是空的）。
     @ObservationIgnored var onFrame: ((HandFrame) -> Void)?
-
+    /// 人臉防護的檢查結果（約每 0.75 秒一次；註冊時更頻繁）。只有臉的數量、轉角與特徵距離，沒有影像。
+    @ObservationIgnored var onFaces: ((FaceCheckResult) -> Void)?
     @ObservationIgnored private let pipeline = CameraPipeline()
 
     init() {
@@ -68,6 +69,10 @@ final class CameraWandTracker {
             status = .denied
         }
     }
+
+    func setFaceSettings(_ settings: FaceCheckSettings) { pipeline.setFaceSettings(settings) }
+    /// 註冊精靈：下一次檢查時，若畫面中恰好一張臉，就擷取一筆特徵向量。
+    func requestEnrollmentCapture() { pipeline.requestEnrollmentCapture() }
 
     /// 停止追蹤並關閉鏡頭（綠燈熄滅）。
     func stop() {
@@ -104,6 +109,8 @@ final class CameraWandTracker {
             let next: Status = frame.hands.isEmpty ? .searching : .tracking
             if status != next { status = next }
             onFrame?(frame)
+        case .faces(let result):
+            onFaces?(result)
         }
     }
 }
@@ -115,6 +122,7 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         case noCamera
         case failed(String)
         case frame(HandFrame)
+        case faces(FaceCheckResult)
     }
 
     var onResult: (@Sendable (Result) -> Void)?
@@ -130,6 +138,11 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     // 由 lock 保護
     private var running = false
+    private var faceSettings = FaceCheckSettings()
+    private var enrollmentRequested = false
+    // 只在 queue 上存取
+    private let faceChecker = FaceChecker()
+    private var lastFaceCheck: TimeInterval = -.infinity
 
     // 只在 queue 上存取：每隻手上一幀的姿勢，用來對捏合做遲滯。
     private var previousPostures: [String: HandPosture] = [:]
@@ -173,9 +186,17 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
+    func setFaceSettings(_ settings: FaceCheckSettings) {
+        lock.withLock { faceSettings = settings }
+    }
+
+    func requestEnrollmentCapture() {
+        lock.withLock { enrollmentRequested = true }
+    }
+
     func stop() {
         queue.async { [self] in
-            lock.withLock { running = false }
+            lock.withLock { running = false; enrollmentRequested = false }
             if session.isRunning { session.stopRunning() }
             // 移除輸入輸出，確保系統釋放鏡頭（綠燈熄滅）。
             session.beginConfiguration()
@@ -214,5 +235,15 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
         previousPostures = postures
         onResult?(.frame(HandFrame(hands: hands)))
+
+        // 人臉防護：同一個影格、本機離線，約每 0.75 秒一次以省電；不保存影格。
+        let now = ProcessInfo.processInfo.systemUptime
+        let (settings, capture) = lock.withLock { (faceSettings, enrollmentRequested) }
+        guard settings.enabled || capture, now - lastFaceCheck >= (capture ? 0.3 : settings.interval) else { return }
+        lastFaceCheck = now
+        if let result = faceChecker.check(pixelBuffer: pixelBuffer, settings: settings, captureEnrollment: capture) {
+            if result.enrollmentSample != nil { lock.withLock { enrollmentRequested = false } }
+            onResult?(.faces(result))
+        }
     }
 }

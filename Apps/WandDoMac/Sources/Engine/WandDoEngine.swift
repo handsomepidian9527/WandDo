@@ -72,8 +72,15 @@ final class WandDoEngine {
     var onEvent: ((String) -> Void)?
     /// 面板或總覽開啟時，Pencil Squeeze 要當成「確認」，而不是抓取視窗。回傳 true 代表已處理。
     var modalConfirm: (() -> Bool)?
-    /// 鎖定中，如果再快一點就會觸發的快揮動作（給預覽提示用）。
+    /// 鎖定中的快揮動作預覽（給提示用）。`flickOnRelease` 時是「現在放手就會做的動作」，
+    /// 否則是「再快一點就會做的動作」。
     private(set) var flickHint: String?
+    /// 這次抓取是不是「放手時才判斷快甩」（純手勢抓取：張開手放下，放手前約 100 毫秒的速度決定排版或拋飛）。
+    /// Apple Pencil Squeeze 或 iPad 抓取則維持「抓著快甩立刻觸發」。
+    private(set) var flickOnRelease = false
+
+    // 雙手縮放（免先抓取）
+    private var expandWindow: WindowInfo?
     /// 鎖定狀態改變（含失敗原因）。會被同步給 iPad 與主控台。
     var onLockChange: ((LockState) -> Void)?
 
@@ -135,8 +142,9 @@ final class WandDoEngine {
     // MARK: 鎖定（Squeeze）
 
     /// - Parameter position: 抓取位置。nil 代表筆在空中沒有座標，使用最近一次光球（鏡頭魔杖）瞄準的位置。
-    func beginGrab(at position: CGPoint?, windowID: WindowID? = nil) {
+    func beginGrab(at position: CGPoint?, windowID: WindowID? = nil, flickOnRelease: Bool = false) {
         if grabbed != nil { return }   // 已鎖定（重複的 Squeeze）
+        self.flickOnRelease = flickOnRelease
         if let modalConfirm, modalConfirm() {
             // 面板或總覽開啟中：這一下 Squeeze 是「確認」。告訴 iPad 沒有鎖定任何東西。
             onLockChange?(LockState(isLocked: false))
@@ -149,11 +157,13 @@ final class WandDoEngine {
             return
         }
         guard let point = position ?? lastPointer else {
+            self.flickOnRelease = false
             fail("還沒有光球位置：請先用鏡頭魔杖或滑鼠瞄準一個視窗")
             return
         }
         scanner.invalidate()
         guard let target = windowID.flatMap({ scanner.window(id: $0) }) ?? scanner.topWindow(at: point) else {
+            self.flickOnRelease = false
             fail("光球下方沒有可鎖定的視窗")
             return
         }
@@ -207,10 +217,16 @@ final class WandDoEngine {
         }
     }
 
-    /// 放開視窗（再捏一下、放開筆身、手離開、或連線中斷）。
-    func endGrab() {
+    /// 放開視窗（張開手、放開筆身、手離開、或連線中斷）。
+    /// - Parameter releasedAt: 純手勢抓取專用：手開始張開的時間。放手之前約 100 毫秒帶著明顯速度，就順勢排版或拋飛。
+    func endGrab(releasedAt: TimeInterval? = nil) {
         guard let window = grabbed else {
             overlay.hoverEnded()
+            return
+        }
+        if flickOnRelease, let releasedAt, drag != nil,
+           let result = localTracker.peek(now: releasedAt, castTargets: castTargets(for: window)) {
+            completeWithFlick(result, window: window)
             return
         }
         finishDrag(of: window, completedAction: nil, wasDragging: drag != nil)
@@ -223,6 +239,7 @@ final class WandDoEngine {
         clearDragState()
         grabbed = nil
         flickHint = nil
+        flickOnRelease = false
         overlay.hoverEnded()
         fail(message, needsAccessibility: needsAccessibility)
     }
@@ -279,6 +296,7 @@ final class WandDoEngine {
         let finalOrigin = wasDragging ? lastOrigin : nil
         let startDisplay = dragStartDisplay
         flickHint = nil
+        flickOnRelease = false
         clearDragState()
         grabbed = nil
         remember(window)
@@ -314,41 +332,7 @@ final class WandDoEngine {
         pendingOrigin = nil
     }
 
-    // MARK: 雙手縮放
-
-    /// 開始縮放目前鎖定的視窗。
-    func beginResize() {
-        guard let window = grabbed, resizeBase == nil else { return }
-        trailingFlush?.cancel()
-        pendingOrigin = nil
-        resizeBase = window.frame
-        if let display = QuartzGeometry.display(mostlyContaining: window.frame, in: displayMonitor.displays) {
-            resizeMaxSize = display.visibleBounds.size
-        }
-        resizeLimiter.reset()
-        emit("縮放：\(describe(window))")
-    }
-
-    /// - Parameter scale: 相對於開始縮放時的倍率。
-    func updateResize(scale: Double) {
-        guard let base = resizeBase, var current = grabbed else { return }
-        let frame = TwoHandResize.frame(base: base, scale: scale, maximumSize: resizeMaxSize)
-        current.frame = frame
-        grabbed = current
-        pendingResizeFrame = frame
-        overlay.show(orbAt: lastPointer, highlight: frame, grabbed: true)
-        if resizeLimiter.shouldFire(at: ProcessInfo.processInfo.systemUptime) { pumpResize() }
-    }
-
-    func endResize() {
-        guard resizeBase != nil, let current = grabbed else { return }
-        pumpResize()                       // 送出最後一個尺寸
-        resizeBase = nil
-        // 縮放之後繼續拖曳：用新的 frame 重新對齊。
-        drag = WindowDragSession(windowFrame: current.frame, grabPoint: lastPointer ?? CGPoint(x: current.frame.midX, y: current.frame.midY))
-        lastOrigin = current.frame.origin
-        emit("縮放完成：\(describe(current))（\(Int(current.frame.width))×\(Int(current.frame.height))）")
-    }
+    // MARK: 縮放的 AX 寫入
 
     private func pumpResize() {
         guard !resizeInFlight, let frame = pendingResizeFrame else { return }
@@ -361,20 +345,114 @@ final class WandDoEngine {
         }
     }
 
+    // MARK: 雙手縮放（免先抓取）
+
+    /// 開始雙手縮放。目標視窗：最近瞄準的視窗；沒有就用 `point`（兩手中點）下的視窗；再沒有就用最上層的視窗。
+    /// 不會鎖定視窗，也不會通知 iPad「已鎖定」：縮放只是一次連續的雙手動作。
+    /// - Returns: 目標視窗；沒有可縮放的視窗時是 nil。
+    @discardableResult
+    func beginExpand(near point: CGPoint?) -> WindowInfo? {
+        guard Permissions.isAccessibilityGranted else {
+            Permissions.promptAccessibility()
+            emit("需要「輔助使用」權限才能縮放視窗")
+            return nil
+        }
+        // 先前的抓取剛被放開（雙手接手）：記得它的視窗。
+        let hadGrab = grabbed != nil
+        scanner.invalidate()
+        let windows = scanner.windows(maxAge: 0)
+        guard let target = currentTarget.flatMap({ t in windows.first { $0.id == t.id } })
+            ?? point.flatMap({ scanner.topWindow(at: $0) })
+            ?? windows.first
+        else {
+            emit("沒有可縮放的視窗")
+            return nil
+        }
+        expandWindow = target
+        resizeBase = target.frame
+        pendingResizeFrame = nil
+        if let display = QuartzGeometry.display(mostlyContaining: target.frame, in: displayMonitor.displays) {
+            resizeMaxSize = display.visibleBounds.size
+        }
+        resizeLimiter.reset()
+        remember(target)
+        let siblings = windows.filter { $0.pid == target.pid }
+        Task {
+            if hadGrab { try? await Task.sleep(for: .milliseconds(120)) }   // 等前一次放開的 AX 操作收尾
+            if await ax.exitFullScreenIfNeeded(window: target, siblings: siblings) {
+                emit("已退出 \(target.ownerName) 的全螢幕")
+            }
+            switch await ax.beginDrag(window: target, siblings: siblings) {
+            case .done: break
+            case .notTrusted: abortExpand("需要「輔助使用」權限才能縮放視窗")
+            case .windowNotFound: abortExpand("\(target.ownerName) 的這個視窗無法被控制（可能不是標準視窗）")
+            case .failed(let message): abortExpand(message)
+            }
+        }
+        emit("雙手縮放：\(describe(target))")
+        return target
+    }
+
+    private func abortExpand(_ message: String) {
+        guard expandWindow != nil else { return }
+        expandWindow = nil
+        resizeBase = nil
+        pendingResizeFrame = nil
+        emit(message)
+    }
+
+    func updateExpand(scale: Double) {
+        guard let base = resizeBase, expandWindow != nil else { return }
+        let frame = TwoHandResize.frame(base: base, scale: scale, maximumSize: resizeMaxSize)
+        pendingResizeFrame = frame
+        overlay.show(orbAt: lastPointer, highlight: frame, grabbed: true)
+        if resizeLimiter.shouldFire(at: ProcessInfo.processInfo.systemUptime) { pumpResize() }
+    }
+
+    /// 結束雙手縮放。`commit` 不是 nil 時，順勢最大化或最小化。
+    func endExpand(commit: WindowAction?) {
+        guard let window = expandWindow else { return }
+        pumpResize()                       // 送出最後一個尺寸
+        expandWindow = nil
+        resizeBase = nil
+        remember(window)
+        let lastFrame = pendingResizeFrame
+        pendingResizeFrame = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            if let lastFrame { await ax.setFrame(lastFrame) }   // 還在傳送中的最後一個尺寸不要漏掉
+            await ax.endDrag()
+            if let commit { await perform(commit, windowID: window.id) }
+        }
+        overlay.hoverEnded()
+        emit(commit.map { "雙手縮放完成：\(label($0))" } ?? "雙手縮放完成：\(describe(window))")
+    }
+
+    var isExpanding: Bool { expandWindow != nil }
+
     // MARK: 本機快揮
 
     private func evaluateLocalFlick(at position: CGPoint, now: TimeInterval) {
         guard now >= flickArmedAt, let window = grabbed else { return }
         localTracker.record(VelocitySample(time: now, position: position))
         let targets = castTargets(for: window)
+        if flickOnRelease {
+            // 放手才判斷：這裡只預覽「現在放手會做什麼」。
+            flickHint = localTracker.peek(now: now, castTargets: targets).map { label($0.action) }
+            return
+        }
         guard let result = localTracker.peek(now: now, castTargets: targets) else {
             // 還沒達到門檻：看看再快一點會是什麼，讓使用者知道現在這個動作是「接近快揮」。
             flickHint = localTracker.peek(now: now, castTargets: targets, speedScale: 0.55).map { label($0.action) }
             return
         }
-        flickHint = nil
+        completeWithFlick(result, window: window)
+    }
 
-        // 先停止拖曳，再執行排版／Cast，最後自動解鎖。
+    /// 先停止拖曳，再執行排版／Cast，最後自動解鎖。
+    private func completeWithFlick(_ result: FlickResult, window: WindowInfo) {
+        flickHint = nil
+        flickOnRelease = false
         clearDragState()
         grabbed = nil
         Task {
@@ -478,6 +556,7 @@ final class WandDoEngine {
 
     /// 連線中斷等情況：放開視窗並清掉狀態。
     func reset() {
+        if expandWindow != nil { endExpand(commit: nil) }
         if grabbed != nil { endGrab() }
         hovered = nil
         overlay.hoverEnded()

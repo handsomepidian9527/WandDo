@@ -6,12 +6,13 @@ import WandDoCore
 /// 手勢輸入的總指揮：
 ///
 /// ```
-/// Mac 鏡頭 ┐                                                    ┌─ 光球 / 拖曳 / 鎖定 / 解鎖
-///          ├─ 忽略區 ─ 慣用手過濾 ─ 雙鏡頭融合 ─ 手勢狀態機 ───┼─ 縮放（雙手）
-/// iPad 鏡頭 ┘   (各自一份選手狀態)                              └─ Mission Control / 切桌面
+/// Mac 鏡頭 ┐                                                       ┌─ 光球（自然舉手瞄準）
+///          ├─ 忽略區 ─ 選手 ─ 雙鏡頭融合 ─ 手勢外掛（黃金 4 式）─┼─ 抓著拖、鬆手放／甩出
+/// iPad 鏡頭 ┘   (各自一份選手狀態)         ↑ 人臉防護可暫停        ├─ 雙手拉合縮放、外撥散開
+///                                                                 └─ 單掌橫拂
 /// ```
 ///
-/// 所有判斷都在 `WandDoCore` 的純邏輯裡；這裡只負責把結果換成座標並呼叫視窗引擎與系統動作。
+/// 所有判斷都在 `WandDoCore` 的純邏輯裡；這裡只負責把標準化的 `WandCommand` 換成座標並呼叫視窗引擎與系統動作。
 @MainActor
 @Observable
 final class HandCoordinator {
@@ -21,12 +22,12 @@ final class HandCoordinator {
         didSet {
             macSelector.mode = mode
             padSelector.mode = mode
-            interaction.configuration.twoHandEnabled = mode == .twoHand
+            gestures.configuration.twoHandEnabled = mode == .twoHand
             fusion.configuration.preferTwoHands = mode == .twoHand
         }
     }
     var aimStyle: AimStyle = .sword {
-        didSet { interaction.configuration.aimStyle = aimStyle }
+        didSet { gestures.configuration.aimStyle = aimStyle }
     }
     var invertChirality = false {
         didSet {
@@ -44,8 +45,14 @@ final class HandCoordinator {
 
     /// 辨識信心低於這個值，就當作「看不清楚」：暫停所有動作，只保留預覽。
     var minimumConfidence: Float = 0.35 {
-        didSet { interaction.configuration.minimumConfidence = minimumConfidence }
+        didSet { gestures.configuration.minimumConfidence = minimumConfidence }
     }
+
+    /// 單掌橫拂要做什麼。
+    var palmSwipeAction: PalmSwipeAction = .switchSpace
+
+    /// 人臉防護（沒人、多人、轉太側、非本人）暫停了手勢。
+    private(set) var pausedReason: FaceGuardReason?
 
     // MARK: 狀態（給主控台顯示）
 
@@ -61,8 +68,8 @@ final class HandCoordinator {
     private(set) var isLockedByHand = false
     /// iPad 鏡頭協作是否正在送資料。
     private(set) var padCameraActive = false
-    /// 雙手縮放走到哪一步。
-    private(set) var twoHandStatus: TwoHandStatus = .off
+    /// 手勢引擎的一行提示（例如「雙手就緒・兩手都握拳或捏合，拉開或合攏」）。
+    private(set) var gestureHint: String?
     /// 每個鏡頭「看到幾隻、用了幾隻、為什麼沒用」。約每 0.2 秒更新一次（給主控台，不必每幀重畫）。
     private(set) var macReport = HandTrackingReport.empty
     private(set) var padReport = HandTrackingReport.empty
@@ -76,7 +83,9 @@ final class HandCoordinator {
     @ObservationIgnored private var macSelector = HandSelector()
     @ObservationIgnored private var padSelector = HandSelector()
     @ObservationIgnored private var fusion = DualCameraFusion()
-    @ObservationIgnored private var interaction: HandInteractionEngine
+    @ObservationIgnored private var gestures: GestureEngine
+    /// 目前的抓取是不是手勢自己發起的（相對於 Apple Pencil Squeeze 或 iPad）。
+    @ObservationIgnored private var handGrabActive = false
     @ObservationIgnored private var filter = OneEuroFilter2D(minCutoff: 1.75, beta: 12)
     @ObservationIgnored private var macReading: DualCameraFusion.Reading?
     @ObservationIgnored private var padReading: DualCameraFusion.Reading?
@@ -97,9 +106,9 @@ final class HandCoordinator {
 
     init(engine: WandDoEngine) {
         self.engine = engine
-        var configuration = HandInteractionConfiguration()
-        configuration.aspectRatio = Self.cameraAspect
-        interaction = HandInteractionEngine(configuration: configuration)
+        var gestureConfiguration = GestureEngineConfiguration()
+        gestureConfiguration.aspectRatio = Self.cameraAspect
+        gestures = GestureEngine(configuration: gestureConfiguration)
         smoothing = 0.5
         engine.modalConfirm = { [weak self] in self?.confirmFromPencil() ?? false }
     }
@@ -120,6 +129,7 @@ final class HandCoordinator {
     // MARK: 輸入
 
     func ingestLocal(_ frame: HandFrame) {
+        guard pausedReason == nil else { macReading = nil; return }
         macReading = reading(from: frame, selector: &macSelector)
         process()
     }
@@ -128,6 +138,7 @@ final class HandCoordinator {
         let now = ProcessInfo.processInfo.systemUptime
         lastPadFrame = now
         if !padCameraActive { padCameraActive = true }
+        guard pausedReason == nil else { padReading = nil; return }
         padReading = reading(from: frame, selector: &padSelector)
         process()
     }
@@ -139,7 +150,7 @@ final class HandCoordinator {
     private func reading(from frame: HandFrame, selector: inout HandSelector) -> DualCameraFusion.Reading {
         let now = ProcessInfo.processInfo.systemUptime
         // 已抓取或縮放中：主手與副手的角色固定，不因姿勢或信心變化互換。
-        selector.rolesLocked = interaction.isLocked
+        selector.rolesLocked = gestures.isGrabbing || gestures.isExpanding
         // 忽略區在選手時一起判斷，被排除的手會留下原因，而不是當作沒看到。
         return DualCameraFusion.Reading(selection: selector.select(frame.hands, region: region, now: now), time: now)
     }
@@ -157,16 +168,66 @@ final class HandCoordinator {
 
     /// 視窗引擎的鎖定狀態改變（Squeeze 鎖定、快揮後自動解鎖、鎖定失敗）。
     func noteLock(_ state: LockState) {
-        interaction.noteExternalLock(state.isLocked, now: ProcessInfo.processInfo.systemUptime)
+        let now = ProcessInfo.processInfo.systemUptime
+        if state.isLocked {
+            // 手勢自己發起的抓取，手勢外掛本來就知道；只有 Apple Pencil Squeeze 或 iPad 發起的才是「外部抓取」。
+            if !handGrabActive { gestures.noteExternalGrab(true, now: now) }
+        } else {
+            // 視窗引擎放開了：可能是抓取失敗，或 iPad 送來的快揮。手勢這邊也回到沒抓取的狀態。
+            if handGrabActive {
+                handGrabActive = false
+                gestures.abortGrab(now: now)
+            }
+            gestures.noteExternalGrab(false, now: now)
+        }
         isLockedByHand = state.isLocked
         if !state.isLocked { filter.reset(); pointerStabilizer.reset() }
+    }
+
+    /// 人臉防護的結果。暫停時立刻放開正在抓的視窗、清掉手勢狀態，並把光球收起來。
+    func setFaceGuardPause(_ reason: FaceGuardReason?) {
+        guard reason != pausedReason else { return }
+        let wasPaused = pausedReason != nil
+        pausedReason = reason
+        guard reason != nil, !wasPaused else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if gestures.isExpanding { engine.endExpand(commit: nil) }
+        if handGrabActive || engine.grabbed != nil { handGrabActive = false; engine.endGrab() }
+        gestures.reset()
+        gestures.abortGrab(now: now)
+        closeModalUI()
+        macReading = nil
+        padReading = nil
+        macSelector.resetSticky()
+        padSelector.resetSticky()
+        filter.reset()
+        pointerStabilizer.reset()
+        targetStabilizer.reset()
+        engine.overlay.showHandMarkers([])
+        engine.overlay.showChip(nil, near: nil)
+        engine.overlay.hideImmediately()
+        onEvent?(reason.map { $0.text } ?? "")
+    }
+
+    private func closeModalUI() {
+        if uiMode == .overview { SystemActions.pressEscape() }
+        uiMode = .normal
+        closePalette()
+    }
+
+    /// 從主控台叫出浮動面板（手勢本身不再提供叫出面板的動作）。
+    func openPaletteFromUI() {
+        let now = ProcessInfo.processInfo.systemUptime
+        gestures.enter(.palette, now: now)
+        guard gestures.mode == .palette else { return }
+        openPalette(now: now)
     }
 
     /// Apple Pencil 的 Squeeze：面板或總覽開啟時當作「確認」。回傳 true 代表已處理。
     func confirmFromPencil() -> Bool {
         guard uiMode != .normal else { return false }
         let now = ProcessInfo.processInfo.systemUptime
-        interaction.exitModal(now: now)
+        gestures.exitModal(now: now)
         confirm(now: now)
         return true
     }
@@ -186,17 +247,17 @@ final class HandCoordinator {
         let fused = fusion.update(mac: macReading, pad: padReading, now: now)
         if activeSource != fused.source {
             // 兩個鏡頭沒有互相校正：換鏡頭時，縮放與拖曳都以新鏡頭重新對齊。
-            if activeSource != nil, fused.source != nil { interaction.noteSourceChanged() }
+            if activeSource != nil, fused.source != nil { gestures.noteSourceChanged() }
             activeSource = fused.source
         }
         if trackedHand != fused.selection.primary { trackedHand = fused.selection.primary }
 
-        for event in interaction.update(fused.selection, now: now) {
-            handle(event, now: now)
+        for command in gestures.update(fused.selection, now: now) {
+            handle(command, fused: fused.selection, now: now)
         }
-        if twoHandStatus != interaction.twoHandStatus {
-            twoHandStatus = interaction.twoHandStatus
-            if mode == .twoHand, interaction.isLocked { refreshChip() }
+        if gestureHint != gestures.hint {
+            gestureHint = gestures.hint
+            if mode == .twoHand, gestures.isGrabbing || gestures.isExpanding || gestureHint != nil { refreshChip() }
         }
         updateHandMarkers(fused.selection)
         publishReports(now: now)
@@ -217,9 +278,9 @@ final class HandCoordinator {
         var markers: [MagicOrbOverlayController.HandMarker] = []
         for entry in report.hands {
             // 被排除的手只在抓取中（正在做雙手操作）才標出來，平常不打擾。
-            if entry.role == nil && !interaction.isLocked { continue }
+            if entry.role == nil && !(gestures.isGrabbing || gestures.isExpanding) { continue }
             let hand = entry.hand
-            let anchor = hand.posture == .pinch ? hand.pinchPoint : hand.pointTip
+            let anchor = hand.palmCenter
             let point = clamp(CameraPointMapper.quartzPoint(normalized: CameraPointMapper.screenPoint(userView: anchor, region: mapping), in: bounds))
             let side = Self.sideName(entry.chirality)
             let text: String
@@ -231,11 +292,13 @@ final class HandCoordinator {
                 text = "\(side)・暫時看不清楚"
                 style = .unclear
             } else {
-                let posture = entry.role == .primary ? interaction.primaryStablePosture : interaction.secondaryStablePosture
-                let role: String = switch (entry.role, interaction.isLocked) {
-                case (.primary, true): "拖曳"
-                case (.secondary, true): interaction.isResizing ? "縮放" : "準備加入縮放"
-                case (.primary, false): "瞄準"
+                let posture = entry.role == .primary ? gestures.primaryStablePosture : gestures.secondaryStablePosture
+                let role: String = switch (entry.role, gestures.isGrabbing, gestures.isExpanding) {
+                case (_, _, true): "縮放"
+                case (.primary, true, _): "拖曳"
+                case (.secondary, true, _): "待命"
+                case (.primary, false, _): "瞄準"
+                case (.secondary, false, _): "準備加入縮放"
                 default: "待命"
                 }
                 text = "\(side)・\(role)・\(Self.postureName(posture ?? hand.posture))"
@@ -254,8 +317,8 @@ final class HandCoordinator {
         }
     }
 
-    private func handle(_ event: HandInteractionEvent, now: TimeInterval) {
-        switch event {
+    private func handle(_ command: WandCommand, fused: HandSelection, now: TimeInterval) {
+        switch command {
         case .aim(let point):
             let position = quartz(point, now: now, smoothed: true)
             switch uiMode {
@@ -268,10 +331,6 @@ final class HandCoordinator {
             }
             refreshChip()
 
-        case .drag(let point):
-            engine.hover(at: quartz(point, now: now, smoothed: true), source: .local)
-            refreshChip()
-
         case .aimLost:
             filter.reset()
             pointerStabilizer.reset()
@@ -279,45 +338,69 @@ final class HandCoordinator {
             engine.overlay.showChip(nil, near: nil)
             if let last = engine.lastPointer { engine.hover(at: last, ended: true) }
 
-        case .lock(let point):
-            // 鎖定位置不經過濾波：它本來就是捏合之前的穩定位置。
-            // 抓的是使用者剛才看到被高亮的那個視窗（穩定目標），不是捏合瞬間游標剛好蓋到的視窗。
+        case .grabBegan(let point):
+            // 抓取位置不經過濾波：它本來就是握拳之前的穩定位置。
+            // 抓的是使用者剛才看到被高亮的那個視窗（穩定目標），不是握拳瞬間游標剛好蓋到的視窗。
             let position = clamp(CameraPointMapper.quartzPoint(
                 normalized: CameraPointMapper.screenPoint(userView: point, region: region.mappingRegion(reach: reach)),
                 in: boundsProvider()))
-            engine.beginGrab(at: position, windowID: targetStabilizer.currentID)
+            handGrabActive = true
+            engine.beginGrab(at: position, windowID: targetStabilizer.currentID, flickOnRelease: true)
 
-        case .reanchor(let point):
+        case .grabReanchor(let point):
             engine.reanchorDrag(at: quartz(point, now: now, smoothed: true))
 
-        case .unlock(let reason):
-            engine.endGrab()
+        case .grabMoved(let point):
+            engine.hover(at: quartz(point, now: now, smoothed: true), source: .local)
+            refreshChip()
+
+        case .grabEnded(let reason):
+            handGrabActive = false
             targetStabilizer.reset()
             switch reason {
-            case .openPalm: onEvent?("五指張開：解鎖")
-            case .pinch: onEvent?("再次捏合：解鎖")
-            case .handLost: onEvent?("手離開畫面超過 1.5 秒：自動解鎖")
+            case .released(let openedAt):
+                engine.endGrab(releasedAt: openedAt)
+                onEvent?("張開手：放下")
+            case .postureLost:
+                engine.endGrab()
+                onEvent?("手勢中斷：放下")
+            case .handLost:
+                engine.endGrab()
+                onEvent?("手離開畫面超過 1.5 秒：自動放下")
+            case .superseded:
+                engine.endGrab()
             }
             engine.overlay.showChip("已放開", near: engine.lastPointer)
 
-        case .scatter:
+        case .expandBegan:
+            // 雙手接手：先放開單手抓著的視窗，再縮放同一個視窗。
+            if handGrabActive || engine.grabbed != nil { handGrabActive = false; engine.endGrab() }
+            if let a = fused.primary, let b = fused.secondary {
+                let mid = CGPoint(x: (a.palmCenter.x + b.palmCenter.x) / 2, y: (a.palmCenter.y + b.palmCenter.y) / 2)
+                let screen = clamp(CameraPointMapper.quartzPoint(
+                    normalized: CameraPointMapper.screenPoint(userView: mid, region: region.mappingRegion(reach: reach)),
+                    in: boundsProvider()))
+                engine.beginExpand(near: screen)
+            } else {
+                engine.beginExpand(near: nil)
+            }
+
+        case .expandScale(let scale):
+            engine.updateExpand(scale: scale)
+            refreshChip()
+
+        case .expandEnded(_, let commit):
+            engine.endExpand(commit: commit)
+            engine.overlay.showChip(commit == .maximize ? "已最大化" : (commit == .minimize ? "已最小化" : "縮放完成"), near: engine.lastPointer)
+
+        case .missionControl:
             uiMode = .overview
             modalHistory.removeAll()
             SystemActions.missionControl()
-            onEvent?("視窗總覽：指向視窗並捏合選取，張開手掌取消")
+            onEvent?("視窗總覽：指向視窗並握拳或捏合選取，快速橫拂取消")
 
-        case .switchSpace(let direction):
-            SystemActions.switchSpace(direction)
-            onEvent?(direction == .left ? "切換到左邊的桌面" : "切換到右邊的桌面")
-
-        case .resizeBegan:
-            engine.beginResize()
-
-        case .resize(let scale):
-            engine.updateResize(scale: scale)
-
-        case .resizeEnded:
-            engine.endResize()
+        case .palmSwipe(let direction):
+            performPalmSwipe(direction)
 
         case .uncertain(let uncertain):
             isUncertain = uncertain
@@ -327,14 +410,34 @@ final class HandCoordinator {
                 refreshChip()
             }
 
-        case .openPalette:
-            openPalette(now: now)
-
         case .confirm:
             confirm(now: now)
 
         case .cancel:
             cancel()
+        }
+    }
+
+    /// 單掌橫拂：切換桌面，或把目前視窗掃向相鄰螢幕（設定可選）。
+    private func performPalmSwipe(_ direction: HorizontalDirection) {
+        switch palmSwipeAction {
+        case .switchSpace:
+            SystemActions.switchSpace(direction)
+            onEvent?(direction == .left ? "切換到左邊的桌面" : "切換到右邊的桌面")
+        case .sweepWindow:
+            let displays = engine.displayMonitor.displays
+            guard let target = engine.currentTarget,
+                  let here = QuartzGeometry.display(mostlyContaining: target.frame, in: displays)
+            else {
+                onEvent?("沒有可以掃走的視窗：先把手舉起來瞄準一個視窗")
+                return
+            }
+            let neighbors = QuartzGeometry.neighborDisplays(of: here.id, in: displays)
+            guard let id = neighbors[direction == .left ? .left : .right] else {
+                onEvent?(direction == .left ? "左邊沒有螢幕" : "右邊沒有螢幕")
+                return
+            }
+            Task { await engine.perform(.cast(toDisplay: id), windowID: target.id) }
         }
     }
 
@@ -365,7 +468,7 @@ final class HandCoordinator {
             ?? displays.first(where: \.isPrimary).map { CGPoint(x: $0.bounds.midX, y: $0.bounds.midY) }
             ?? .zero
         let display = QuartzGeometry.display(containing: anchor, in: displays) ?? QuartzGeometry.nearestDisplay(to: anchor, in: displays)
-        guard let display else { interaction.exitModal(now: now); uiMode = .normal; return }
+        guard let display else { gestures.exitModal(now: now); uiMode = .normal; return }
 
         let target = engine.currentTarget
         paletteTarget = target
@@ -382,8 +485,8 @@ final class HandCoordinator {
         modalHistory.removeAll()
         uiMode = .palette
         engine.overlay.showPalette(layout: layout, highlighted: nil)
-        engine.overlay.showChip("指向項目，捏合確認", near: CGPoint(x: layout.frame.midX, y: layout.frame.maxY))
-        onEvent?("浮動面板：指向項目並捏合確認，張開手掌取消")
+        engine.overlay.showChip("指向項目，握拳或捏合確認", near: CGPoint(x: layout.frame.midX, y: layout.frame.maxY))
+        onEvent?("浮動面板：指向項目並握拳或捏合確認，快速橫拂取消")
     }
 
     private func movePalettePointer(to position: CGPoint, now: TimeInterval) {
@@ -449,11 +552,11 @@ final class HandCoordinator {
             guard let id = engine.defaultCastTarget(for: target) else { onEvent?("沒有另一個螢幕可以送過去"); return }
             Task { await engine.perform(.cast(toDisplay: id), windowID: target?.id) }
         case .overview:
-            interaction.enter(.overview, now: now)
+            gestures.enter(.overview, now: now)
             uiMode = .overview
             modalHistory.removeAll()
             SystemActions.missionControl()
-            onEvent?("視窗總覽：指向視窗並捏合選取，張開手掌取消")
+            onEvent?("視窗總覽：指向視窗並握拳或捏合選取，快速橫拂取消")
         case .space(let direction):
             SystemActions.switchSpace(direction)
         case .tabToNewWindow, .tabToOtherWindow:
@@ -503,18 +606,24 @@ final class HandCoordinator {
         } else {
             switch uiMode {
             case .overview:
-                text = "總覽：指向視窗，捏合選取"
+                text = "總覽：指向視窗，握拳或捏合選取"
             case .palette:
                 text = paletteSelector.highlighted
                     .flatMap { i in paletteLayout.flatMap { $0.items.indices.contains(i) ? $0.items[i].title : nil } }
-                    .map { "捏合：\($0)" } ?? "指向項目，捏合確認"
+                    .map { "握拳或捏合：\($0)" } ?? "指向項目，握拳或捏合確認"
             case .normal:
-                if engine.grabbed != nil, mode == .twoHand, let status = interaction.twoHandStatus.text {
-                    text = status
+                if gestures.isExpanding, let hint = gestures.hint {
+                    text = hint
                 } else if let grabbed = engine.grabbed {
-                    text = engine.flickHint.map { "再快一點就會：\($0)" } ?? "已抓取：\(grabbed.ownerName)"
+                    if let hint = engine.flickHint {
+                        text = engine.flickOnRelease ? "現在放手就會：\(hint)" : "再快一點就會：\(hint)"
+                    } else {
+                        text = "已抓取：\(grabbed.ownerName)・張開手放下"
+                    }
+                } else if mode == .twoHand, let hint = gestures.hint {
+                    text = hint
                 } else if let hovered = engine.hovered {
-                    text = interaction.isPinchPending ? "準備抓取：\(hovered.ownerName)" : "瞄準：\(hovered.ownerName)・捏合抓取"
+                    text = "瞄準：\(hovered.ownerName)・握拳或捏合抓取"
                 } else {
                     text = nil
                 }

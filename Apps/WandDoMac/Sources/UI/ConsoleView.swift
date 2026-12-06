@@ -20,6 +20,7 @@ struct ConsoleView: View {
                 permissionsSection
                 wandSection
                 gestureSection
+                faceGuardSection
                 streamSection
                 workspaceSection
                 devicesSection
@@ -260,21 +261,24 @@ struct ConsoleView: View {
 
             Text("手勢速查").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
             VStack(alignment: .leading, spacing: 4) {
-                cheat("劍指（食指＋中指併攏）", "移動光球")
-                cheat("拇指＋食指捏合", "鎖定光球下的視窗（或輕捏 Apple Pencil Pro）")
-                cheat("鎖定後慢慢移動", "拖曳視窗")
-                cheat("鎖定後快速揮動", "左／右半屏、最大化、最小化；朝副螢幕揮＝拋飛")
-                cheat("五指張開、再捏一次、再捏筆身", "解鎖")
-                cheat("握拳後五指張開", "視窗總覽（Mission Control）；用劍指指向視窗、捏合選取，張掌取消")
-                cheat("放開視窗後手放鬆，再五指張開停留約 0.7 秒", "叫出浮動面板；指向項目、捏合確認，張掌取消")
-                cheat("三指併攏橫揮", "切換左右桌面")
-                cheat("雙手模式：抓住視窗 → 另一隻手入鏡 → 兩手都捏合（先後不拘）", "拉開放大、靠攏縮小")
-                cheat("雙手模式：縮放中放開任一隻手的捏合", "結束縮放，繼續抓著拖曳")
-                cheat("雙手模式：另一隻手在畫面中時", "再捏一次不會放開視窗，請張開主手放開")
-                cheat("雙手模式：雙手張掌向外推", "視窗散開")
+                cheat("① 單手自然舉到上方有效區（不用特殊手勢）", "光球約 0.15 秒後浮現，並吸附高亮視窗")
+                cheat("② 握拳或捏合並按住", "抓住視窗，手移到哪視窗跟到哪")
+                cheat("② 張開手", "放下；放開前手帶著明顯速度，就順勢左／右半屏、最大化、最小化，朝副螢幕＝拋飛")
+                cheat("③ 雙手都握拳或捏合，拉開／合攏（不用先抓視窗）", "放大／縮小；拉很大放開＝最大化，縮很小放開＝最小化")
+                cheat("③ 雙手張掌，快速向外一撥", "視窗散開（Mission Control）；之後單手指向、握拳選取，快速橫拂取消")
+                cheat("④ 單手張掌，快速左右橫拂", "切換桌面，或把視窗掃向相鄰螢幕（下方設定）")
+                cheat("Apple Pencil Pro 輕捏（Squeeze）", "抓取與放開；手只負責帶著視窗移動，張掌放開")
             }
-            Text("鎖定後手被遮蔽或移出鏡頭，1.5 秒內不會自動解鎖。")
+            Text("手被遮蔽或移出鏡頭，1.5 秒內不會自動放下；單幀漏判不會掉鎖（張開要持續約 0.15 秒、其他姿勢要持續約 0.25 秒才放開）。雙手縮放要「兩手都握拳或捏合」，講話時比畫不會誤縮放。")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Picker("單掌橫拂", selection: $model.palmSwipeAction) {
+                ForEach(PalmSwipeAction.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .accessibilityLabel("單掌橫拂的動作")
+            Button("叫出浮動面板（含 Safari 分頁操作）") { model.hands.openPaletteFromUI() }
+                .accessibilityHint("手勢不再提供叫出面板的動作，改由這裡叫出；叫出後用手指向項目、握拳或捏合確認")
         }
     }
 
@@ -301,8 +305,8 @@ struct ConsoleView: View {
             ForEach(report.hands, id: \.trackID) { entry in
                 row(HandCoordinator.sideName(entry.chirality), handLine(entry))
             }
-            if model.twoHandEnabled, let status = hands.twoHandStatus.text {
-                row("雙手縮放", status)
+            if model.twoHandEnabled, let hint = hands.gestureHint {
+                row("雙手縮放", hint)
             }
 
             DisclosureGroup("診斷（信心、忽略原因、鏡頭來源）") {
@@ -367,6 +371,72 @@ struct ConsoleView: View {
             Text("→ \(action)").font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: 2b-1. 人臉防護
+
+    private var faceGuardSection: some View {
+        let guardController = model.faceGuard
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("人臉防護（本機）")
+            Text("全部在這台 Mac 離線運算，不保存任何照片，不上傳。它是降低旁人誤觸與誤用的輔助，不是安全鎖。")
+                .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: Bindable(guardController).basicEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("基礎防護：沒人、多人、頭轉太側就暫停手勢").foregroundStyle(WandDoSettingsColors.primaryColor)
+                    Text("頭轉角超過約 ±45° 才算轉開（大螢幕、側邊螢幕都不會被誤判）。需要前置鏡頭開著。")
+                        .font(.caption).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                }
+            }
+            .accessibilityLabel("人臉基礎防護")
+            row("目前狀態", guardController.statusText)
+            if let error = guardController.storeError {
+                Text(error).font(.callout).foregroundStyle(Color.orange)
+            }
+
+            DisclosureGroup("進階：只接受我本人（預設關閉）") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("先註冊三個角度（正面、看主螢幕、看側邊的大螢幕或 iPad），之後非本人的臉在畫面中時，手勢會被忽略。比對用的是 Vision 的影像特徵向量，只存在 macOS Keychain，不是照片。它擋不住照片，也可能把長得像的人當成你，所以請當成「減少旁人誤用」，不要當成安全鎖。若你只用 iPad 鏡頭、Mac 鏡頭沒開，啟用後手勢會一律暫停。")
+                        .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    row("已註冊樣本", "\(guardController.enrolledCount) 筆")
+
+                    if guardController.isEnrolling {
+                        Text(guardController.enrollment.currentStep?.title ?? "完成")
+                            .font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
+                        if let message = guardController.enrollmentMessage {
+                            Text(message).font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                        }
+                        HStack {
+                            Button("擷取這一角度") { guardController.captureCurrentStep() }
+                            Button("取消註冊") { guardController.cancelEnrollment() }
+                        }
+                    } else {
+                        if let message = guardController.enrollmentMessage {
+                            Text(message).font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                        }
+                        HStack {
+                            Button(guardController.enrolledCount > 0 ? "重新註冊我的臉" : "註冊我的臉（3 個角度）") { guardController.beginEnrollment() }
+                            Button("一鍵永久清除已註冊的人臉特徵", role: .destructive) { guardController.clearEnrolledFaces() }
+                                .disabled(guardController.enrolledCount == 0)
+                        }
+                    }
+
+                    Toggle(isOn: Bindable(guardController).ownerEnabled) {
+                        Text("只接受我本人").foregroundStyle(WandDoSettingsColors.primaryColor)
+                    }
+                    .disabled(guardController.enrolledCount == 0)
+                    .accessibilityLabel("只接受已註冊的本人")
+                    slider("比對寬鬆度", value: Bindable(guardController).ownerThreshold, range: 0.1...1.2, step: 0.05,
+                           display: String(format: "%.2f", guardController.ownerThreshold),
+                           hint: "特徵距離小於這個值才算本人，越大越寬鬆。距離的大小因環境而異：站在鏡頭前看下方「最近一次距離」，把門檻設在它之上一點；請別人來看看他的距離，確認會被擋下。")
+                    row("最近一次距離", guardController.lastOwnerDistance.map { String(format: "%.2f", $0) } ?? "—")
+                }
+                .padding(.top, 4)
+            }
+            .foregroundStyle(WandDoSettingsColors.primaryColor)
+        }
     }
 
     // MARK: 2c. 延伸桌面
@@ -508,7 +578,7 @@ extension HandMode {
         case .rightOnly: "只追蹤右手，左手一律忽略。"
         case .leftOnly: "只追蹤左手，右手一律忽略。"
         case .autoSingle: "鎖定第一隻出現的手，之後忽略另一隻，兩隻手不會搶同一顆光球。"
-        case .twoHand: "一隻手瞄準與抓甩，另一隻閒置的手會被忽略；雙手一起捏合可縮放視窗，雙手張掌外推可散開視窗。"
+        case .twoHand: "一隻手瞄準與抓甩；兩隻手都握拳或捏合，拉開或合攏就能縮放視窗（不用先抓視窗），雙手張掌向外一撥可散開視窗。"
         }
     }
 }
@@ -516,15 +586,15 @@ extension HandMode {
 extension AimStyle {
     var title: String {
         switch self {
-        case .sword: "劍指"
+        case .sword: "徒手（自然舉手）"
         case .free: "自由指向／持筆"
         }
     }
 
     var detail: String {
         switch self {
-        case .sword: "只有食指與中指併攏伸直、其餘手指收起時才移動光球。打字、托下巴、喝水都不會誤觸。"
-        case .free: "手在畫面中就跟著移動，追蹤握筆處（拇指與食指指尖的中點）。握筆本身就像在捏合，所以這個模式停用純手勢捏合，請用 Apple Pencil 的 Squeeze 鎖定與解鎖。"
+        case .sword: "單手自然舉進上方有效區，穩定約 0.15 秒光球就浮現。握拳或捏合是抓取，光球停住。下方的鍵盤區會被忽略，打字不會誤觸。"
+        case .free: "手在畫面中就跟著移動，追蹤握筆處（拇指與食指指尖的中點）。握筆本身就像捏合或握拳，所以這個模式停用純手勢抓取，請用 Apple Pencil 的 Squeeze 抓取；手只負責帶著視窗移動，張掌放開。"
         }
     }
 }

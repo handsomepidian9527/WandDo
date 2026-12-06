@@ -95,7 +95,11 @@ final class AppModel {
             }
         }
     }
-    /// 瞄準方式：劍指（預設）或自由指向／持筆。
+    /// 單掌橫拂要做什麼。
+    var palmSwipeAction: PalmSwipeAction {
+        didSet { UserDefaults.standard.set(palmSwipeAction.rawValue, forKey: Keys.palmSwipe); hands.palmSwipeAction = palmSwipeAction }
+    }
+    /// 瞄準方式：徒手（自然舉手，預設）或自由指向／持筆。
     var aimStyle: AimStyle {
         didSet { UserDefaults.standard.set(aimStyle.rawValue, forKey: Keys.aimStyle); hands.aimStyle = aimStyle }
     }
@@ -141,6 +145,8 @@ final class AppModel {
     @ObservationIgnored let trustStore = TrustedDeviceStore()
     @ObservationIgnored let windows = WindowPresenter()
     let camera = CameraWandTracker()
+    /// 本機人臉防護（沒人、多人、轉太側、認主）。
+    let faceGuard = FaceGuardController()
     @ObservationIgnored private(set) lazy var debug = DebugPreviewController(model: self)
     @ObservationIgnored private var permissionTimer: Timer?
     @ObservationIgnored private var started = false
@@ -158,6 +164,7 @@ final class AppModel {
         static let invertChirality = "wanddo.invertChirality"
         static let handConfidence = "wanddo.handMinimumConfidence"
         static let lastSingleHandMode = "wanddo.lastSingleHandMode"
+        static let palmSwipe = "wanddo.palmSwipeAction"
         static let ignoreTop = "wanddo.ignoreTop"
         static let ignoreBottom = "wanddo.ignoreBottom"
         static let ignoreLeft = "wanddo.ignoreLeft"
@@ -188,6 +195,7 @@ final class AppModel {
         aimStyle = defaults.string(forKey: Keys.aimStyle).flatMap(AimStyle.init(rawValue:)) ?? .sword
         invertChirality = defaults.bool(forKey: Keys.invertChirality)
         handMinimumConfidence = defaults.object(forKey: Keys.handConfidence) as? Double ?? 0.35
+        palmSwipeAction = defaults.string(forKey: Keys.palmSwipe).flatMap(PalmSwipeAction.init(rawValue:)) ?? .switchSpace
         let region = ActiveTrackingRegion.default
         ignoreTop = defaults.object(forKey: Keys.ignoreTop) as? Double ?? region.top
         ignoreBottom = defaults.object(forKey: Keys.ignoreBottom) as? Double ?? region.bottom
@@ -232,6 +240,14 @@ final class AppModel {
         hands.aimStyle = aimStyle
         hands.invertChirality = invertChirality
         hands.minimumConfidence = Float(handMinimumConfidence)
+        hands.palmSwipeAction = palmSwipeAction
+        camera.onFaces = { [weak self] result in self?.faceGuard.handle(result) }
+        faceGuard.onSettingsChange = { [weak self] settings in self?.camera.setFaceSettings(settings) }
+        faceGuard.requestCapture = { [weak self] in self?.camera.requestEnrollmentCapture() }
+        faceGuard.cameraRunningProvider = { [weak self] in self?.camera.status.isRunning ?? false }
+        faceGuard.onPauseChange = { [weak self] reason in self?.hands.setFaceGuardPause(reason) }
+        faceGuard.start()
+        faceGuard.pushSettingsNow()
         hands.reach = cameraReach
         hands.smoothing = cameraSmoothing
         hands.region = ActiveTrackingRegion(top: ignoreTop, bottom: ignoreBottom, left: ignoreLeft, right: ignoreRight)
@@ -280,6 +296,7 @@ final class AppModel {
     }
 
     func stop() {
+        faceGuard.stop()
         hands.stop()
         camera.stop()   // 關閉鏡頭，綠燈熄滅
         video.stopAll()

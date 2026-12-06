@@ -20,37 +20,32 @@ Trackpad gestures are great: drag, flick, spread your fingers, swipe between des
 
 **WandDo** moves the trackpad's spatial gestures into the air, using **100% public Apple APIs**:
 
-1. **Tony Stark–style hand gestures**: Your Mac's camera tracks your hand locally with Apple's `Vision` framework. Point with two fingers and a translucent **Magic Orb** follows. Pinch to grab a window, move to drag it, flick to snap or cast it to another screen. Use one hand or both.
-
-2. **Apple Pencil Pro, mixed in**: Squeeze the Pencil in mid-air to lock a window with real haptic feedback — instead of, or together with, pinching. Your iPad runs WandDo as a low-latency **60 fps extended Mac display** (`ScreenCaptureKit` + `VideoToolbox` H.264).
-
-3. **Two cameras for the blind spots**: If your Mac sits at an angle, the iPad's front camera can lend a second view. Whichever camera sees your hand better takes over the orb. Only lightweight hand keypoints travel over the network — never video.
+1. **An air trackpad, no touch-screen MacBook required.** Your Mac's camera tracks your hand locally with Apple's `Vision` framework. Raise a hand and a translucent **Magic Orb** follows it. **Make a fist or pinch and hold** to grab a window, move to drag it, **open your hand** to put it down — or throw it: a quick motion as you let go snaps it to a half, maximizes, minimizes, or casts it to another screen. Use one hand or both.
+2. **Apple Pencil Pro, mixed in**: Squeeze the Pencil in mid-air to grab a window with real haptic feedback, alongside the bare-hand path. Your iPad runs WandDo as a low-latency **60 fps extended Mac display** (`ScreenCaptureKit` + `VideoToolbox` H.264).
+3. **Plugin gestures, built for pull requests**: every gesture is one Swift file implementing `WandGesturePlugin` in the pure-logic `WandDoCore` package, with fake-time unit tests. The built-in "Golden Four" are written exactly that way. See [CONTRIBUTING.md](CONTRIBUTING.md).
+4. **Local face guard**: gestures pause when nobody is in front of the camera, when more than one person is, or when you look far away. Optionally accept only *your* face. Everything is offline; no photo is ever stored. It reduces accidental use by bystanders — it is **not** a security lock (details below).
+5. **Two cameras for the blind spots**: if your Mac sits at an angle, the iPad's front camera can lend a second view. Only lightweight hand keypoints travel over the network — never video.
 
 ![Magic Orb & Window Highlight](docs/references/wanddo_02_magic_orb.jpg)
 
-## What You Can Do
-
-| Gesture | What happens |
-| --- | --- |
-| **Two fingers together** (index + middle, the rest curled) | Move the Magic Orb. Typing, resting your chin, or drinking coffee won't wake it. |
-| **Pinch** (thumb + index) or **Pencil Squeeze** | Lock the window under the orb. |
-| Move slowly while locked | Drag the window anywhere, including onto another display. |
-| Flick left / right / up / down while locked | Snap to the left half, right half, maximize, or minimize. |
-| Flick toward another display | **Cast** the window onto that screen (your iPad, or back to your Mac). |
-| Open all five fingers · pinch again · squeeze again | Unlock. |
-| Make a fist, then open your hand | Window overview (Mission Control). Point at a window and pinch to pick it; open your palm to cancel. |
-| Drop the window, relax, then hold an open palm ~0.7 s | Summon a floating control panel. Point at an item and pinch to confirm; open your palm to close. |
-| Three fingers together, swipe left or right | Switch desktops (Spaces). |
-| *Two-hand mode:* grab a window, bring in the other hand, pinch with both (any order), pull apart or push together | Resize the grabbed window. Release either pinch to stop resizing and keep dragging; open the main hand to drop. While the other hand is in view, pinching again does not drop the window. |
-| *Two-hand mode:* both palms open, push outward | Spread all windows. |
+## What You Can Do — the Golden Four
+| # | Gesture | What happens |
+| --- | --- | --- |
+| ① Aim | Raise one hand into the upper active area (~0.15 s) | The orb floats in, follows your palm, and softly snaps to the window under it. No special pose needed. |
+| ② Grab & throw | Make a **fist or pinch and hold** → move → **open your hand** | Grab the highlighted window, drag it, drop it. Moving fast as you open: snap left/right half, maximize, minimize, or cast to the next display. A 0.25 s debounce means one missed camera frame never drops the window. |
+| ③ Two-hand expand | Both hands **fist or pinch** (any order), pull apart / push together | Resize the window under your hands, with no prior grab. Pulled very large on release = maximize; very small = minimize. |
+| ③ Two-hand spread | Both palms open, flick **outward** fast | Mission Control. Then point, make a fist/pinch to pick; a quick sideways swipe cancels. |
+| ④ Palm swipe | One open palm, swipe fast **left or right** | Switch desktops — or sweep the window to the neighbouring display (setting). |
+| Pencil Pro | **Squeeze** in mid-air | Grab / release with haptics; your hand then just carries the window. |
 
 A few details that matter:
 
-- **The lock is sticky.** Once a window is locked, covering your hand or leaving the camera frame for up to 1.5 seconds never cancels it.
+- **The grab is sticky.** Once a window is grabbed, covering your hand or leaving the camera frame for up to 1.5 seconds never drops it.
 - **Native full-screen windows just work.** WandDo exits full screen first, waits for the animation, then moves the window.
 - **Right hand, left hand, or both.** Handedness filtering is strict, so two hands can never fight over one orb.
 - **Keyboard-proof.** A configurable ignore zone (the bottom 25% of the camera image by default) is skipped entirely — your typing hands don't count.
-- **Holding a Pencil?** Switch to *Free Pointing / Pen* mode. A hand gripping a pen looks like a pinch, so in that mode pinching is disabled and the Pencil's Squeeze does the locking.
+- **Holding a Pencil?** Switch to *Free Pointing / Pen* mode. A hand gripping a pen looks like a pinch or fist, so bare-hand grabbing is disabled there and the Pencil's Squeeze does the grabbing.
+- **Face guard (local, optional strictness).** Basic protection is on by default: no face, two or more faces, or a head turned beyond ~±45° pauses gestures and tells you why. The advanced "only me" mode compares up to three enrolled angles using Vision's `VNFeaturePrintObservation`, stored **only in the macOS Keychain** (never a photo, never UserDefaults or a file), with a one-click "erase my face data" button. Honest limits: a feature print is a generic image-similarity vector, not face identification — it can't stop a photo and may accept a look-alike. Treat it as accident prevention, not security.
 
 - **Real Extended Screen on iPad**: low-latency, hardware-encoded H.264 over your local network (`AVSampleBufferDisplayLayer` on the iPad).
 
@@ -60,7 +55,7 @@ A few details that matter:
 
 ![WandDo Gesture Flow](docs/references/wanddo_03_gestures.jpg)
 
-> **Honest status:** the hand-gesture features are new in v0.3.0. Thresholds, smoothing, and the ignore zone are sensible starting points, but every desk, light, and camera angle is different — expect to tune them in the Control Window. Bug reports with your setup are very welcome.
+> **Honest status:** the hand-gesture features are new in v0.3.0 and the Golden Four rework in v0.4.0 (a v1.0 release candidate). Thresholds, smoothing, and the ignore zone are sensible starting points, but every desk, light, and camera angle is different — expect to tune them in the Control Window. Bug reports with your setup are very welcome.
 
 > Want to preview the visual themes right away? Open [`docs/references/wanddo_style_concept.html`](docs/references/wanddo_style_concept.html) in any browser.
 
@@ -118,10 +113,10 @@ WandDo/
 
 - **v0.2.0** — On-device Mac camera wand tracking, mid-air Squeeze lock, free window dragging, visible Mac Control Window
 
-- **Unreleased (next version, in development)** — Overview pick, floating palette, Safari tab actions, aim/flick accuracy fixes (straightness + rest checks, pointer dead zone, stable target, confidence gate), on-screen state chips, extended-desktop status check. See the guide for what is and isn't verified on real hardware.
 - **v0.3.0** — Two-finger aiming, pinch + Pencil Squeeze hybrid locking with a 1.5 s occlusion grace, trackpad-style spatial gestures (Mission Control, Spaces, native full-screen handling), handedness filtering, two-hand resize, keyboard-area ignore zone, Mac + iPad dual-camera fusion
 
-- **v0.4.0** — Apple Pencil Pro Barrel Roll resize/switcher, TLS-PSK encrypted pairing, custom layouts & Homebrew Cask release
+- **v0.4.0** *(current, v1.0-rc)* — The Golden Four (natural-raise aim, hold-to-grab & throw, two-hand expand, palm swipe) as `WandGesturePlugin`s, local face guard, two-hand tracking identity, overview pick, Safari tab actions, aim/flick accuracy fixes. See the guide for what is and isn't verified on real hardware.
+- **v0.5.0** — Apple Pencil Pro Barrel Roll resize/switcher, TLS-PSK encrypted pairing, custom layouts & Homebrew Cask release
 
 ## License
 

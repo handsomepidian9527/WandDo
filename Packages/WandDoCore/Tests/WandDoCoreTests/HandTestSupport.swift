@@ -46,7 +46,7 @@ enum PoseFactory {
     static var pinch: HandPose { pose(index: .extended, middle: .curled, ring: .curled, little: .curled, thumb: .touchingIndex) }
 }
 
-/// 直接構造 `HandObservation`，用在狀態機與融合測試。
+/// 直接構造 `HandObservation`，用在手勢與融合測試。
 func hand(
     _ posture: HandPosture, at point: CGPoint = CGPoint(x: 0.5, y: 0.4), pinchAt: CGPoint? = nil,
     palm: CGPoint? = nil, chirality: Chirality? = .right, confidence: Float = 0.9
@@ -56,45 +56,53 @@ func hand(
         palmCenter: palm ?? CGPoint(x: point.x, y: point.y + 0.15), confidence: confidence)
 }
 
-/// 以 30 Hz 餵入狀態機，收集事件。
-struct EngineRunner {
-    var engine: HandInteractionEngine
-    var time: TimeInterval = 0
-    var log: [(time: TimeInterval, event: HandInteractionEvent)] = []
+/// 手掌中心就在 `p` 的手（黃金 4 式都用手掌中心，測試這樣寫比較直觀）。
+func palmHand(
+    _ posture: HandPosture, at p: CGPoint, chirality: Chirality? = .right, confidence: Float = 0.9, keyJoints: Float? = nil
+) -> HandObservation {
+    var h = HandObservation(
+        chirality: chirality, posture: posture, pointTip: p, pinchPoint: p, palmCenter: p, confidence: confidence)
+    h.keyJointConfidence = keyJoints
+    return h
+}
 
-    init(configuration: HandInteractionConfiguration = HandInteractionConfiguration()) {
-        engine = HandInteractionEngine(configuration: configuration)
+/// 以 30 Hz 餵入手勢引擎，收集動作指令。
+struct EngineRunner {
+    var engine: GestureEngine
+    var time: TimeInterval = 0
+    var log: [(time: TimeInterval, command: WandCommand)] = []
+
+    init(configuration: GestureEngineConfiguration = GestureEngineConfiguration(), plugins: [any WandGesturePlugin]? = nil) {
+        engine = plugins.map { GestureEngine(configuration: configuration, plugins: $0) } ?? GestureEngine(configuration: configuration)
     }
 
-    /// - Parameter selection: 傳入 nil 代表沒有手。
     mutating func run(_ duration: TimeInterval, _ selection: @autoclosure () -> HandSelection) {
         let steps = Int((duration * 30).rounded())
         for _ in 0..<max(steps, 1) {
             time += 1.0 / 30
-            let events = engine.update(selection(), now: time)
-            log.append(contentsOf: events.map { (time, $0) })
+            let commands = engine.update(selection(), now: time)
+            log.append(contentsOf: commands.map { (time, $0) })
         }
     }
 
+    /// - Parameter primary: 傳入 nil 代表沒有手。
     mutating func run(_ duration: TimeInterval, _ primary: HandObservation?, secondary: HandObservation? = nil) {
         run(duration, HandSelection(primary: primary, secondary: secondary))
     }
 
-    var events: [HandInteractionEvent] { log.map(\.event) }
-
-    func count(where predicate: (HandInteractionEvent) -> Bool) -> Int { events.filter(predicate).count }
-
-    func has(_ event: HandInteractionEvent) -> Bool { events.contains(event) }
-
+    var commands: [WandCommand] { log.map(\.command) }
+    func count(where predicate: (WandCommand) -> Bool) -> Int { commands.filter(predicate).count }
+    func has(_ command: WandCommand) -> Bool { commands.contains(command) }
     mutating func clearLog() { log.removeAll() }
 }
 
-extension HandInteractionEvent {
-    var isLock: Bool { if case .lock = self { true } else { false } }
-    var isDrag: Bool { if case .drag = self { true } else { false } }
+extension WandCommand {
     var isAim: Bool { if case .aim = self { true } else { false } }
-    var isReanchor: Bool { if case .reanchor = self { true } else { false } }
-    var isUnlock: Bool { if case .unlock = self { true } else { false } }
-    var isSwitchSpace: Bool { if case .switchSpace = self { true } else { false } }
-    var isResize: Bool { if case .resize = self { true } else { false } }
+    var isGrabBegan: Bool { if case .grabBegan = self { true } else { false } }
+    var isGrabMoved: Bool { if case .grabMoved = self { true } else { false } }
+    var isGrabReanchor: Bool { if case .grabReanchor = self { true } else { false } }
+    var isGrabEnded: Bool { if case .grabEnded = self { true } else { false } }
+    var isSwipe: Bool { if case .palmSwipe = self { true } else { false } }
+    var isExpandScale: Bool { if case .expandScale = self { true } else { false } }
+    var isExpandEnded: Bool { if case .expandEnded = self { true } else { false } }
 }

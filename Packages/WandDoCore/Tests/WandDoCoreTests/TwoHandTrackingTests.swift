@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import WandDoCore
 
-// 這一輪的重點：兩隻手看得清楚、角色穩定，雙手縮放是一個看得懂的連續流程。
+// 雙手追蹤：兩隻手看得清楚、角色穩定、忽略區與雙鏡頭選擇。
 
 private let rightSpot = CGPoint(x: 0.65, y: 0.4)
 private let leftSpot = CGPoint(x: 0.35, y: 0.4)
@@ -134,126 +134,6 @@ struct TwoHandIgnoreZoneTests {
         var down = dipped
         down.palmCenter.y = 0.85                                           // 手掌明顯進入鍵盤區：才放掉
         #expect(s.select([at(.pinch, rightSpot, .right), down], region: region, now: 0.06).count == 1)
-    }
-}
-
-@Suite("雙手縮放：連續流程")
-struct TwoHandResizeFlowTests {
-    private var config: HandInteractionConfiguration {
-        var c = HandInteractionConfiguration()
-        c.twoHandEnabled = true
-        return c
-    }
-    private func right(_ p: HandPosture, x: Double = 0.6, keyJoints: Float? = nil) -> HandObservation {
-        at(p, CGPoint(x: x, y: 0.45), .right, keyJoints: keyJoints)
-    }
-    private func left(_ p: HandPosture, x: Double = 0.4, keyJoints: Float? = nil) -> HandObservation {
-        at(p, CGPoint(x: x, y: 0.45), .left, keyJoints: keyJoints)
-    }
-    private func scales(_ r: EngineRunner) -> [Double] {
-        r.events.compactMap { if case .resize(let s) = $0 { s } else { nil } }
-    }
-
-    /// 瞄準 → 鎖定 → 放鬆拖曳。
-    private func locked() -> EngineRunner {
-        var r = EngineRunner(configuration: config)
-        r.run(0.5, right(.point))
-        r.run(0.4, right(.pinch))
-        r.run(0.5, right(.other))
-        r.clearLog()
-        return r
-    }
-
-    @Test func theWholeFlowAimLockJoinPinchResizeEndAndKeepDragging() {
-        var r = locked()
-        #expect(r.engine.twoHandStatus == .waitingForSecondHand)
-        r.run(0.4, right(.other), secondary: left(.other))                  // 第二隻手加入
-        #expect(r.engine.twoHandStatus == .ready)
-        r.run(0.4, right(.pinch), secondary: left(.pinch))                  // 兩手捏合（0.2 apart）
-        #expect(r.has(.resizeBegan))
-        if case .resizing = r.engine.twoHandStatus {} else { Issue.record("應該在縮放中") }
-        r.run(0.3, right(.pinch, x: 0.7), secondary: left(.pinch, x: 0.3))  // 拉開到 0.4
-        #expect(abs((scales(r).last ?? 0) - 2) < 0.01)
-        r.run(0.3, right(.pinch, x: 0.7), secondary: left(.other, x: 0.3))  // 放開任一手 → 結束縮放
-        #expect(r.has(.resizeEnded))
-        #expect(r.engine.isLocked)
-        r.clearLog()
-        r.run(0.3, right(.other, x: 0.72), secondary: left(.other, x: 0.3)) // 繼續拖曳
-        #expect(r.events.contains { $0.isReanchor })
-        #expect(r.events.contains { $0.isDrag })
-        r.run(0.3, right(.openPalm), secondary: left(.other))               // 張掌放下
-        #expect(r.has(.unlock(.openPalm)))
-        #expect(r.engine.twoHandStatus == .off)
-    }
-
-    @Test func theSecondHandPinchingFirstNeverUnlocks() {
-        var r = locked()
-        r.run(1.0, right(.other), secondary: left(.pinch))                  // 副手先捏，等多久都不會放開
-        #expect(r.count(where: \.isUnlock) == 0)
-        r.run(0.4, right(.pinch), secondary: left(.pinch))
-        #expect(r.has(.resizeBegan))
-        #expect(r.count(where: \.isUnlock) == 0)
-    }
-
-    @Test func aBriefSecondHandDropoutHoldsTheSizeAndResumesWithoutAJump() {
-        var r = locked()
-        r.run(0.4, right(.pinch), secondary: left(.pinch))                  // 0.2
-        r.run(0.3, right(.pinch, x: 0.65), secondary: left(.pinch, x: 0.35)) // 0.3 → 1.5×
-        let before = scales(r).last ?? 0
-        #expect(abs(before - 1.5) < 0.01)
-        r.clearLog()
-        r.run(0.3, right(.pinch, x: 0.65))                                   // 另一隻手消失 0.3 秒
-        #expect(scales(r).isEmpty)                                           // 尺寸維持，不亂動
-        #expect(!r.has(.resizeEnded))
-        #expect(r.engine.twoHandStatus == .holding)
-        #expect(!r.events.contains { $0.isDrag })                            // 也不會趁機拖走視窗
-        r.run(1.0 / 30, right(.pinch, x: 0.7), secondary: left(.pinch, x: 0.3)) // 回來時兩手已經是 0.4
-        #expect(abs((scales(r).first ?? 0) - before) < 0.01)                // 以目前尺寸重新對齊，沒有跳變
-        r.run(0.2, right(.pinch, x: 0.8), secondary: left(.pinch, x: 0.2))   // 0.6 → 1.5 × 0.6/0.4
-        #expect(abs((scales(r).last ?? 0) - 2.25) < 0.01)
-    }
-
-    @Test func aLongDropoutEndsTheResizeButKeepsTheWindowGrabbed() {
-        var r = locked()
-        r.run(0.4, right(.pinch), secondary: left(.pinch))
-        r.run(1.0, right(.pinch))
-        #expect(r.count(where: { $0 == .resizeEnded }) == 1)
-        #expect(r.engine.isLocked)
-        #expect(r.engine.twoHandStatus == .waitingForSecondHand)
-    }
-
-    @Test func unclearKeyJointsOnTheSecondHandHoldInsteadOfResizingWildly() {
-        var r = locked()
-        r.run(0.4, right(.pinch), secondary: left(.pinch))
-        r.clearLog()
-        r.run(0.3, right(.pinch, x: 0.9), secondary: left(.pinch, x: 0.1, keyJoints: 0.1))  // 平均信心高，但拇指／食指看不清楚
-        #expect(scales(r).isEmpty)
-        #expect(r.engine.twoHandStatus == .holding)
-    }
-
-    @Test func unclearSecondHandIsReportedBeforeResizing() {
-        var r = locked()
-        r.run(0.4, right(.other), secondary: left(.other, keyJoints: 0.1))
-        #expect(r.engine.twoHandStatus == .secondHandUnclear)
-        r.run(0.4, right(.pinch), secondary: left(.pinch, keyJoints: 0.1))
-        #expect(!r.has(.resizeBegan))                                        // 看不清楚就不開始
-    }
-
-    @Test func handsTooCloseAreExplained() {
-        var r = locked()
-        r.run(0.4, right(.pinch, x: 0.51), secondary: left(.pinch, x: 0.5))
-        #expect(!r.has(.resizeBegan))
-        #expect(r.engine.twoHandStatus == .handsTooClose)
-    }
-
-    @Test func aCameraSwitchRebasesTheResize() {
-        var r = locked()
-        r.run(0.4, right(.pinch), secondary: left(.pinch))                  // 0.2
-        r.run(0.2, right(.pinch, x: 0.65), secondary: left(.pinch, x: 0.35)) // 1.5×
-        r.engine.noteSourceChanged()
-        r.clearLog()
-        r.run(1.0 / 30, right(.pinch, x: 0.9), secondary: left(.pinch, x: 0.1)) // 另一個鏡頭看到的距離完全不同
-        #expect(abs((scales(r).first ?? 0) - 1.5) < 0.01)
     }
 }
 
