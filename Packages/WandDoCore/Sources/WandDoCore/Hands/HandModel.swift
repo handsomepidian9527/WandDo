@@ -86,14 +86,27 @@ public struct HandObservation: Codable, Sendable, Equatable {
     public var palmCenter: CGPoint
     /// 0...1。所有關節的平均信心度。
     public var confidence: Float
+    /// 0...1。捏合與手掌需要的關鍵點（拇指尖、食指尖、手腕、中指根部）中**最低**的信心度。
+    /// 平均信心度可能很高，卻剛好看不清楚拇指或食指；雙手縮放靠的就是這幾個點。
+    /// 舊版 iPad 不會送這個欄位，此時為 nil。
+    public var keyJointConfidence: Float?
 
-    public init(chirality: Chirality?, posture: HandPosture, pointTip: CGPoint, pinchPoint: CGPoint, palmCenter: CGPoint, confidence: Float) {
+    public init(
+        chirality: Chirality?, posture: HandPosture, pointTip: CGPoint, pinchPoint: CGPoint, palmCenter: CGPoint,
+        confidence: Float, keyJointConfidence: Float? = nil
+    ) {
         self.chirality = chirality
         self.posture = posture
         self.pointTip = pointTip
         self.pinchPoint = pinchPoint
         self.palmCenter = palmCenter
         self.confidence = confidence
+        self.keyJointConfidence = keyJointConfidence
+    }
+
+    /// 這隻手用來捏合與縮放的關鍵點是否夠清楚。
+    public func keyJointsClear(minimum: Float) -> Bool {
+        (keyJointConfidence ?? confidence) >= minimum
     }
 }
 

@@ -48,6 +48,38 @@ public struct ActiveTrackingRegion: Codable, Sendable, Equatable {
         isIgnored(hand.palmCenter) || isIgnored(hand.pointTip) || isIgnored(hand.pinchPoint)
     }
 
+    public enum Edge: String, Sendable, Equatable {
+        case top, bottom, left, right
+    }
+
+    /// 已經在追蹤中的手，手掌要超出邊界這麼多才放掉（遲滯）。
+    public static let trackedMargin = 0.04
+
+    /// 判斷一隻手為什麼被忽略；沒有被忽略時回傳 nil。
+    ///
+    /// - 新出現的手：手掌、指尖、捏合點都要在有效範圍內（與 `isIgnored(_:)` 相同），維持打字防誤觸。
+    /// - 已經在追蹤的手（`tracked`）：只看手掌，而且要超出邊界 `trackedMargin` 才放掉。
+    ///   這樣捏合或指尖往下時，不會因為一根手指碰到邊界就整隻手消失。
+    public func ignoredEdge(of hand: HandObservation, tracked: Bool) -> Edge? {
+        if tracked {
+            let m = Self.trackedMargin
+            return edge(of: hand.palmCenter, rect: activeRect.insetBy(dx: -m, dy: -m))
+        }
+        for point in [hand.palmCenter, hand.pointTip, hand.pinchPoint] where isIgnored(point) {
+            return edge(of: point, rect: activeRect)
+        }
+        return nil
+    }
+
+    private func edge(of p: CGPoint, rect r: CGRect) -> Edge? {
+        let e = 1e-9
+        if p.y > r.maxY + e { return .bottom }
+        if p.y < r.minY - e { return .top }
+        if p.x < r.minX - e { return .left }
+        if p.x > r.maxX + e { return .right }
+        return nil
+    }
+
     /// 把各邊限制在合法範圍，並確保剩下的有效範圍不小於 `minimumActiveSize`。
     public func clamped() -> ActiveTrackingRegion {
         func c(_ v: Double) -> Double { min(max(v.isFinite ? v : 0, 0), 0.9) }

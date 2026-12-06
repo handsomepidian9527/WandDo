@@ -114,6 +114,23 @@ public enum QuartzGeometry {
         return best.mapValues(\.id)
     }
 
+    /// 把指標限制在「真正存在的螢幕」內。
+    ///
+    /// 手的位置是映射到所有螢幕的外接矩形，但螢幕排列不一定是矩形（例如副螢幕比主螢幕矮），
+    /// 空白處不屬於任何螢幕，視窗被拖到那裡會消失在畫面外。這裡把落在空白處的點，
+    /// 移到最近那塊螢幕的邊緣內。已在某個螢幕內的點原樣回傳，所以連續拖過兩塊螢幕的交界不受影響。
+    public static func clamp(_ point: CGPoint, to displays: [DisplayInfo]) -> CGPoint {
+        guard !displays.isEmpty else { return point }
+        if displays.contains(where: { $0.bounds.contains(point) }) { return point }
+        guard let nearest = nearestDisplay(to: point, in: displays) else { return point }
+        let r = nearest.bounds
+        // 右、下邊界在 Quartz 是開區間，往內縮 1 點才算在螢幕內。
+        return CGPoint(
+            x: min(max(point.x, r.minX), r.maxX - 1),
+            y: min(max(point.y, r.minY), r.maxY - 1)
+        )
+    }
+
     private static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
         let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
         let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)

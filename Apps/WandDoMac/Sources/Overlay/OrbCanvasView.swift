@@ -204,6 +204,176 @@ final class OrbCanvasView: NSView {
         CATransaction.commit()
     }
 
+    // MARK: 浮動面板與狀態提示
+
+    struct PaletteCell {
+        var rect: CGRect
+        var title: String
+        var highlighted: Bool
+    }
+
+    private let paletteLayer = CALayer()
+    private let chipLayer = CATextLayer()
+    private var paletteSignature = ""
+
+    /// 畫出浮動面板。`cells` 為 nil 代表收起。座標為本地 AppKit 座標。
+    func setPalette(panel: CGRect?, cells: [PaletteCell]) {
+        guard let root = layer else { return }
+        let signature = panel.map { "\($0)" + cells.map { "\($0.rect)\($0.title)\($0.highlighted)" }.joined() } ?? ""
+        guard signature != paletteSignature else { return }
+        paletteSignature = signature
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if paletteLayer.superlayer == nil {
+            paletteLayer.zPosition = 5
+            root.addSublayer(paletteLayer)
+            orbLayer.zPosition = 10
+            chipLayer.zPosition = 11
+        }
+        paletteLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard let panel else {
+            paletteLayer.isHidden = true
+            CATransaction.commit()
+            return
+        }
+        paletteLayer.isHidden = false
+        let p = theme.palette
+        let scale = window?.backingScaleFactor ?? 2
+
+        let background = CALayer()
+        background.frame = panel
+        background.cornerRadius = 20
+        background.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        background.borderWidth = 1.5
+        background.borderColor = NSColor(p.windowBorder.withAlpha(0.9)).cgColor
+        background.shadowColor = NSColor(p.windowBorder).cgColor
+        background.shadowOpacity = 0.6
+        background.shadowRadius = 16
+        background.shadowOffset = .zero
+        paletteLayer.addSublayer(background)
+
+        for cell in cells {
+            let box = CALayer()
+            box.frame = cell.rect
+            box.cornerRadius = 12
+            box.backgroundColor = cell.highlighted
+                ? NSColor(p.accentStart.withAlpha(0.55)).cgColor
+                : NSColor.white.withAlphaComponent(0.10).cgColor
+            box.borderWidth = cell.highlighted ? 2 : 0.5
+            box.borderColor = NSColor(p.highlight.withAlpha(cell.highlighted ? 1 : 0.4)).cgColor
+            paletteLayer.addSublayer(box)
+
+            let text = CATextLayer()
+            text.string = cell.title
+            text.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+            text.fontSize = 17
+            text.alignmentMode = .center
+            text.foregroundColor = NSColor.white.cgColor
+            text.contentsScale = scale
+            let height: CGFloat = 22
+            text.frame = CGRect(x: cell.rect.minX, y: cell.rect.midY - height / 2, width: cell.rect.width, height: height)
+            paletteLayer.addSublayer(text)
+        }
+        CATransaction.commit()
+    }
+
+    /// 狀態提示（正在瞄準誰、準備執行什麼）。`text` 為 nil 代表隱藏。座標為本地 AppKit 座標。
+    func setChip(_ text: String?, near point: CGPoint?) {
+        guard let root = layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if chipLayer.superlayer == nil {
+            chipLayer.zPosition = 11
+            chipLayer.fontSize = 15
+            chipLayer.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+            chipLayer.alignmentMode = .center
+            chipLayer.foregroundColor = NSColor.white.cgColor
+            chipLayer.backgroundColor = NSColor.black.withAlphaComponent(0.7).cgColor
+            chipLayer.cornerRadius = 12
+            root.addSublayer(chipLayer)
+        }
+        guard let text, let point else {
+            chipLayer.isHidden = true
+            return
+        }
+        chipLayer.contentsScale = window?.backingScaleFactor ?? 2
+        chipLayer.string = text
+        let width = min(max(CGFloat(text.count) * 16 + 28, 90), bounds.width - 20)
+        let height: CGFloat = 30
+        var origin = CGPoint(x: point.x - width / 2, y: point.y + 64)
+        origin.x = min(max(origin.x, 10), max(bounds.width - width - 10, 10))
+        origin.y = min(max(origin.y, 10), max(bounds.height - height - 10, 10))
+        // 文字垂直置中：CATextLayer 預設靠上，用 frame 高度貼合並以少量位移補償。
+        chipLayer.frame = CGRect(x: origin.x, y: origin.y, width: width, height: height)
+        chipLayer.isHidden = false
+    }
+
+    // MARK: 雙手標記
+
+    struct Marker {
+        var center: CGPoint
+        var text: String
+        var style: MagicOrbOverlayController.HandMarker.Style
+    }
+
+    private var markerLayers: [(ring: CAShapeLayer, label: CATextLayer)] = []
+
+    /// 每隻手一個小圓圈＋一行短標籤。座標為本地 AppKit 座標。
+    func setHandMarkers(_ markers: [Marker]) {
+        guard let root = layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        while markerLayers.count < markers.count {
+            let ring = CAShapeLayer()
+            ring.path = CGPath(ellipseIn: CGRect(x: -14, y: -14, width: 28, height: 28), transform: nil)
+            ring.lineWidth = 3
+            ring.zPosition = 9
+            let label = CATextLayer()
+            label.fontSize = 13
+            label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            label.alignmentMode = .center
+            label.foregroundColor = NSColor.white.cgColor
+            label.backgroundColor = NSColor.black.withAlphaComponent(0.68).cgColor
+            label.cornerRadius = 9
+            label.zPosition = 9
+            root.addSublayer(ring)
+            root.addSublayer(label)
+            markerLayers.append((ring, label))
+        }
+        let p = theme.palette
+        let scale = window?.backingScaleFactor ?? 2
+        for (i, pair) in markerLayers.enumerated() {
+            guard i < markers.count else {
+                pair.ring.isHidden = true
+                pair.label.isHidden = true
+                continue
+            }
+            let m = markers[i]
+            let color: NSColor = switch m.style {
+            case .primary: NSColor(p.accentStart)
+            case .secondary: NSColor(p.accentEnd)
+            case .unclear: .systemOrange
+            case .ignored: .systemGray
+            }
+            pair.ring.position = m.center
+            pair.ring.strokeColor = color.cgColor
+            pair.ring.fillColor = color.withAlphaComponent(m.style == .ignored ? 0.08 : 0.22).cgColor
+            pair.ring.lineDashPattern = m.style == .ignored || m.style == .unclear ? [4, 4] : nil
+            pair.ring.isHidden = false
+            pair.label.string = m.text
+            pair.label.contentsScale = scale
+            let width = min(CGFloat(m.text.count) * 14 + 20, bounds.width - 20)
+            var origin = CGPoint(x: m.center.x - width / 2, y: m.center.y - 46)   // AppKit 座標 y 向上：標籤放在圓圈下方
+            origin.x = min(max(origin.x, 10), max(bounds.width - width - 10, 10))
+            origin.y = min(max(origin.y, 10), max(bounds.height - 30, 10))
+            pair.label.frame = CGRect(x: origin.x, y: origin.y, width: width, height: 20)
+            pair.label.isHidden = false
+        }
+    }
+
     func setOpacity(_ value: Float, duration: TimeInterval) {
         CATransaction.begin()
         CATransaction.setAnimationDuration(reduceMotion ? min(duration, 0.1) : duration)

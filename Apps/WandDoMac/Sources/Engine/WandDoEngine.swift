@@ -62,11 +62,18 @@ final class WandDoEngine {
         c.flickSpeed = 1500
         c.castSpeed = 3500
         c.minimumDistance = 150
+        // 手勢瞄準時，緩慢掃過整個螢幕不應該被當成快揮：要求動作夠直，且甩出前有短暫的停頓。
+        c.minimumStraightness = 0.8
+        c.restBeforeDuration = 0.15
         return c
     }()
 
     /// 人類可讀的事件訊息（動作紀錄）。
     var onEvent: ((String) -> Void)?
+    /// 面板或總覽開啟時，Pencil Squeeze 要當成「確認」，而不是抓取視窗。回傳 true 代表已處理。
+    var modalConfirm: (() -> Bool)?
+    /// 鎖定中，如果再快一點就會觸發的快揮動作（給預覽提示用）。
+    private(set) var flickHint: String?
     /// 鎖定狀態改變（含失敗原因）。會被同步給 iPad 與主控台。
     var onLockChange: ((LockState) -> Void)?
 
@@ -92,7 +99,8 @@ final class WandDoEngine {
 
     // MARK: Hover
 
-    func hover(at position: CGPoint, ended: Bool = false, source: InputSource = .local) {
+    /// - Parameter previewWindowID: 穩定後的瞄準目標（`TargetStabilizer`）。有值時，高亮與目標都用它，而不是游標正下方的視窗。
+    func hover(at position: CGPoint, ended: Bool = false, source: InputSource = .local, previewWindowID: WindowID? = nil) {
         guard position.isFinite else { return }
         if ended {
             // 抓著視窗時不要讓光球淡出。
@@ -118,7 +126,7 @@ final class WandDoEngine {
             return
         }
 
-        let window = scanner.topWindow(at: position)
+        let window = previewWindowID.flatMap { scanner.window(id: $0) } ?? scanner.topWindow(at: position)
         hovered = window
         if let window { remember(window) }
         overlay.show(orbAt: position, highlight: window?.frame, grabbed: false)
@@ -129,6 +137,11 @@ final class WandDoEngine {
     /// - Parameter position: 抓取位置。nil 代表筆在空中沒有座標，使用最近一次光球（鏡頭魔杖）瞄準的位置。
     func beginGrab(at position: CGPoint?, windowID: WindowID? = nil) {
         if grabbed != nil { return }   // 已鎖定（重複的 Squeeze）
+        if let modalConfirm, modalConfirm() {
+            // 面板或總覽開啟中：這一下 Squeeze 是「確認」。告訴 iPad 沒有鎖定任何東西。
+            onLockChange?(LockState(isLocked: false))
+            return
+        }
 
         guard Permissions.isAccessibilityGranted else {
             Permissions.promptAccessibility()
@@ -154,6 +167,7 @@ final class WandDoEngine {
         lastOrigin = target.frame.origin
         localTracker.configuration = flickConfiguration
         localTracker.begin()
+        flickHint = nil
         flickArmedAt = ProcessInfo.processInfo.systemUptime + Self.flickArmDelay
         remember(target)
 
@@ -208,6 +222,7 @@ final class WandDoEngine {
         guard grabbed != nil else { return }
         clearDragState()
         grabbed = nil
+        flickHint = nil
         overlay.hoverEnded()
         fail(message, needsAccessibility: needsAccessibility)
     }
@@ -263,6 +278,7 @@ final class WandDoEngine {
     private func finishDrag(of window: WindowInfo, completedAction: WindowAction?, wasDragging: Bool) {
         let finalOrigin = wasDragging ? lastOrigin : nil
         let startDisplay = dragStartDisplay
+        flickHint = nil
         clearDragState()
         grabbed = nil
         remember(window)
@@ -350,7 +366,13 @@ final class WandDoEngine {
     private func evaluateLocalFlick(at position: CGPoint, now: TimeInterval) {
         guard now >= flickArmedAt, let window = grabbed else { return }
         localTracker.record(VelocitySample(time: now, position: position))
-        guard let result = localTracker.peek(now: now, castTargets: castTargets(for: window)) else { return }
+        let targets = castTargets(for: window)
+        guard let result = localTracker.peek(now: now, castTargets: targets) else {
+            // 還沒達到門檻：看看再快一點會是什麼，讓使用者知道現在這個動作是「接近快揮」。
+            flickHint = localTracker.peek(now: now, castTargets: targets, speedScale: 0.55).map { label($0.action) }
+            return
+        }
+        flickHint = nil
 
         // 先停止拖曳，再執行排版／Cast，最後自動解鎖。
         clearDragState()
@@ -437,8 +459,8 @@ final class WandDoEngine {
     }
 
     /// 預設的 Cast 目標：離目標視窗所在螢幕最近的另一個螢幕。
-    func defaultCastTarget() -> DisplayID? {
-        guard let target = currentTarget,
+    func defaultCastTarget(for window: WindowInfo? = nil) -> DisplayID? {
+        guard let target = window ?? currentTarget,
               let source = QuartzGeometry.display(mostlyContaining: target.frame, in: displayMonitor.displays)
         else { return nil }
         let sc = CGPoint(x: source.bounds.midX, y: source.bounds.midY)

@@ -425,21 +425,21 @@ struct HandTwoHandTests {
         #expect(r.engine.isLocked)
     }
 
-    @Test func aSinglePinchStillUnlocksAfterThePairWindow() {
+    @Test func aSinglePinchUnlocksWhenNoSecondHandIsInView() {
         var r = lockedRunner()
-        r.run(0.12, right(.pinch))                                // 第二隻手還沒來
-        #expect(r.engine.isLocked)                                // 等待期間先不解鎖
-        r.run(0.5, right(.pinch))
+        r.run(0.5, right(.pinch))                                 // 畫面中沒有另一隻手：再捏一次＝放開（和單手一樣）
         #expect(r.has(.unlock(.pinch)))
         #expect(!r.has(.resizeBegan))
     }
 
-    @Test func secondHandJoiningInsideThePairWindowBecomesAResize() {
+    @Test func withTheSecondHandInViewAPinchWaitsForResizeInsteadOfUnlocking() {
         var r = lockedRunner()
-        r.run(0.2, right(.pinch))                                 // 第一隻手捏下去
-        r.run(0.4, right(.pinch), secondary: left(.pinch))        // 0.2 秒內第二隻也捏
-        #expect(r.has(.resizeBegan))
+        r.run(1.0, right(.pinch), secondary: left(.other))        // 主手先捏、另一隻手在畫面中：不會放開，也沒有時間限制
         #expect(r.count(where: \.isUnlock) == 0)
+        #expect(r.engine.isLocked)
+        #expect(r.engine.twoHandStatus == .ready)
+        r.run(0.4, right(.pinch), secondary: left(.pinch))        // 想到才捏另一隻：開始縮放
+        #expect(r.has(.resizeBegan))
         #expect(r.engine.isLocked)
     }
 

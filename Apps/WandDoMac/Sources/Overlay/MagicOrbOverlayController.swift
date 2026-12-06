@@ -122,7 +122,88 @@ final class MagicOrbOverlayController {
         }
     }
 
+    // MARK: 浮動面板與狀態提示
+
+    /// 面板是否顯示中。顯示時覆蓋層不會自動淡出。
+    private(set) var isPaletteVisible = false
+
+    /// 顯示（或收起）浮動面板。座標為 Quartz 全域座標。
+    func showPalette(layout: PaletteLayout?, highlighted: Int?) {
+        isPaletteVisible = layout != nil
+        for entry in entries.values {
+            guard let layout else {
+                entry.canvas.setPalette(panel: nil, cells: [])
+                continue
+            }
+            let origin = entry.screen.frame.origin
+            func local(_ quartz: CGRect) -> CGRect {
+                displayMonitor.appKitRect(fromQuartz: quartz).offsetBy(dx: -origin.x, dy: -origin.y)
+            }
+            let panel = displayMonitor.appKitRect(fromQuartz: layout.frame)
+            guard panel.intersects(entry.screen.frame) else {
+                entry.canvas.setPalette(panel: nil, cells: [])
+                continue
+            }
+            let cells = layout.items.indices.map { index in
+                OrbCanvasView.PaletteCell(
+                    rect: local(layout.itemFrame(at: index)),
+                    title: layout.items[index].title,
+                    highlighted: index == highlighted)
+            }
+            entry.canvas.setPalette(panel: local(layout.frame), cells: cells)
+        }
+        if layout != nil {
+            fadeTask?.cancel()
+            for entry in entries.values { entry.canvas.setOpacity(1, duration: 0.12) }
+        }
+    }
+
+    /// 雙手模式下，每隻手的位置標記（Quartz 全域座標）。
+    struct HandMarker: Equatable {
+        enum Style: Equatable {
+            /// 主手（瞄準、拖曳）。
+            case primary
+            /// 另一隻手（加入縮放）。
+            case secondary
+            /// 看得到但看不清楚。
+            case unclear
+            /// 看得到但沒有使用（附原因）。
+            case ignored
+        }
+        var point: CGPoint
+        var text: String
+        var style: Style
+    }
+
+    private var lastMarkers: [HandMarker] = []
+
+    /// 更新雙手標記。不會改變覆蓋層的淡入淡出：只有在光球顯示時（瞄準、抓取、縮放）才看得到。
+    func showHandMarkers(_ markers: [HandMarker]) {
+        guard markers != lastMarkers else { return }
+        lastMarkers = markers
+        for entry in entries.values {
+            let frame = entry.screen.frame
+            let local: [OrbCanvasView.Marker] = markers.compactMap { marker in
+                let p = displayMonitor.appKitPoint(fromQuartz: marker.point)
+                guard frame.contains(p) else { return nil }
+                return OrbCanvasView.Marker(center: CGPoint(x: p.x - frame.origin.x, y: p.y - frame.origin.y), text: marker.text, style: marker.style)
+            }
+            entry.canvas.setHandMarkers(local)
+        }
+    }
+
+    /// 在光球附近顯示一行狀態提示；`text` 為 nil 時隱藏。
+    func showChip(_ text: String?, near point: CGPoint?) {
+        let appKitPoint = point.map { displayMonitor.appKitPoint(fromQuartz: $0) }
+        for entry in entries.values {
+            let frame = entry.screen.frame
+            let local = appKitPoint.flatMap { frame.contains($0) ? CGPoint(x: $0.x - frame.origin.x, y: $0.y - frame.origin.y) : nil }
+            entry.canvas.setChip(local == nil ? nil : text, near: local)
+        }
+    }
+
     private func scheduleFade(after delay: TimeInterval) {
+        if isPaletteVisible { return }
         fadeTask?.cancel()
         fadeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))

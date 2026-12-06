@@ -17,8 +17,25 @@ public struct FlickConfiguration: Sendable, Equatable {
     public var castSpeed: CGFloat = 1800
     /// 主軸位移需為副軸的幾倍以上，否則視為斜向、不判定。
     public var axisDominanceRatio: CGFloat = 1.5
+    /// 直線度下限（淨位移 ÷ 路徑長）。0 代表不檢查。
+    /// 快揮是一筆乾淨的直線；手在拖曳時的彎彎曲曲、抖動來回，路徑會比淨位移長很多，不該被當成快揮。
+    public var minimumStraightness: CGFloat = 0
+    /// 揮動之前必須「先靜止」多久。0 代表不檢查。
+    /// 把視窗慢慢拖過整個螢幕，最後 100 ms 的速度也可能超過門檻；真正的快揮是「停住 → 一揮」，
+    /// 所以要求揮動前的這段時間速度很低，持續的移動就不會被誤判。
+    public var restBeforeDuration: TimeInterval = 0
+    /// 「靜止」的速度上限，是 `flickSpeed` 的幾分之幾。
+    public var restSpeedFraction: CGFloat = 0.3
 
     public init() {}
+
+    /// 速度門檻乘上 `factor` 的版本，用來預覽「再快一點就會執行什麼」。
+    public func scaled(speedBy factor: CGFloat) -> FlickConfiguration {
+        var c = self
+        c.flickSpeed *= factor
+        c.castSpeed *= factor
+        return c
+    }
 }
 
 public struct FlickResult: Sendable, Equatable {
@@ -31,6 +48,24 @@ public struct FlickResult: Sendable, Equatable {
 }
 
 public enum FlickClassifier {
+
+    /// 揮動之前「先停住」的檢查。
+    ///
+    /// 看的是**比最後這一段（揮動窗口外加 0.1 秒緩衝）更早**的一段時間：真正的快揮是「停住 → 一揮」，
+    /// 所以那段時間手幾乎沒動；持續的拖曳在那段時間速度還是很高。
+    /// 不直接看揮動窗口的前一刻，因為快揮自己的加速階段會落在那裡，會把正常的快揮擋掉。
+    ///
+    /// 以「淨位移 ÷ 時間」判斷而不是路徑長，靜止時的微小抖動來回抵銷，不會被當成移動。
+    /// 該區間內樣本不足（剛開始記錄）時回傳 false：寧可不動，也不要突然搬視窗。
+    static func isAtRest(endingAt lastTime: TimeInterval, buffer: VelocityRingBuffer, configuration: FlickConfiguration) -> Bool {
+        let restEnd = lastTime - (configuration.window + 0.1)
+        let restStart = restEnd - configuration.restBeforeDuration
+        let rest = buffer.allSamples.filter { $0.time >= restStart && $0.time <= restEnd }
+        guard rest.count >= 2, let first = rest.first, let last = rest.last, last.time - first.time > 0.02 else { return false }
+        let net = hypot(last.position.x - first.position.x, last.position.y - first.position.y)
+        let speed = net / CGFloat(last.time - first.time)
+        return speed <= configuration.flickSpeed * configuration.restSpeedFraction
+    }
 
     /// 判定最近 `window` 秒內的動作。
     ///
@@ -68,6 +103,20 @@ public enum FlickClassifier {
 
         let speed = distance / CGFloat(dt)
         guard speed >= configuration.flickSpeed else { return nil }
+
+        // 乾淨的直線：路徑長不能比淨位移長太多。
+        if configuration.minimumStraightness > 0 {
+            var path: CGFloat = 0
+            for (a, b) in zip(samples, samples.dropFirst()) {
+                path += hypot(b.position.x - a.position.x, b.position.y - a.position.y)
+            }
+            guard path > 0, distance / path >= configuration.minimumStraightness else { return nil }
+        }
+
+        // 揮動之前要先停住：持續的移動不是快揮。
+        if configuration.restBeforeDuration > 0 {
+            guard isAtRest(endingAt: end.time, buffer: buffer, configuration: configuration) else { return nil }
+        }
 
         let ax = abs(dx), ay = abs(dy)
         let direction: FlickDirection
@@ -120,12 +169,16 @@ public struct FlickTracker: Sendable {
 
     /// 不結束追蹤，只看目前緩衝區是否已構成 Flick／Cast。
     /// 給「點一下鎖定」模式使用：抓住視窗之後，一旦快甩就立刻觸發，不需要持續捏著。
+    /// - Parameter speedScale: 把速度門檻乘上這個倍率。傳 0.55 之類的值，就能預覽「再快一點會執行什麼」。
     public func peek(
         now: TimeInterval? = nil,
-        castTargets: [FlickDirection: DisplayID] = [:]
+        castTargets: [FlickDirection: DisplayID] = [:],
+        speedScale: CGFloat = 1
     ) -> FlickResult? {
         guard isTracking else { return nil }
-        return FlickClassifier.classify(buffer: buffer, now: now, castTargets: castTargets, configuration: configuration)
+        return FlickClassifier.classify(
+            buffer: buffer, now: now, castTargets: castTargets,
+            configuration: speedScale == 1 ? configuration : configuration.scaled(speedBy: speedScale))
     }
 
     /// 結束追蹤並判定。

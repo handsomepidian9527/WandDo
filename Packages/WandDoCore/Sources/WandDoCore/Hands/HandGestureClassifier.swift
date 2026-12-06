@@ -123,6 +123,8 @@ public struct HandAnalyzer: Sendable {
         default: pinch = tip
         }
         let palm = CGPoint(x: (wrist.x + middleMCP.x) / 2, y: (wrist.y + middleMCP.y) / 2)
+        let keyJoints: [HandJoint] = [.thumbTip, .indexTip, .wrist, .middleMCP]
+        let keyConfidence = keyJoints.map { pose.joints[$0]?.confidence ?? 0 }.min() ?? 0
 
         return HandObservation(
             chirality: pose.chirality,
@@ -130,7 +132,8 @@ public struct HandAnalyzer: Sendable {
             pointTip: userView(tip),
             pinchPoint: userView(pinch),
             palmCenter: userView(palm),
-            confidence: pose.meanConfidence
+            confidence: pose.meanConfidence,
+            keyJointConfidence: keyConfidence
         )
     }
 }

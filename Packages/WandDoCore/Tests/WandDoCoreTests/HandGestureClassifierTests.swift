@@ -222,8 +222,8 @@ struct HandSelectorTests {
 
     @Test func twoHandModeReturnsBothAndPrefersTheAimingHandAsPrimary() {
         var s = HandSelector(mode: .twoHand)
-        let idleRight = hand(.other, chirality: .right, confidence: 0.95)
-        let aimingLeft = hand(.point, chirality: .left, confidence: 0.7)
+        let idleRight = hand(.other, at: CGPoint(x: 0.7, y: 0.4), chirality: .right, confidence: 0.95)
+        let aimingLeft = hand(.point, at: CGPoint(x: 0.3, y: 0.4), chirality: .left, confidence: 0.7)
         let result = s.select([idleRight, aimingLeft], now: 0)
         #expect(result.primary?.chirality == .left)        // 正在瞄準的手優先，即使信心度較低
         #expect(result.secondary?.chirality == .right)
@@ -231,9 +231,9 @@ struct HandSelectorTests {
 
     @Test func twoHandPrimaryIsStickyWhenBothAreAiming() {
         var s = HandSelector(mode: .twoHand)
-        let leftPoint = hand(.point, chirality: .left, confidence: 0.9)
+        let leftPoint = hand(.point, at: CGPoint(x: 0.3, y: 0.4), chirality: .left, confidence: 0.9)
         #expect(s.select([leftPoint], now: 0).primary?.chirality == .left)
-        let rightPoint = hand(.point, chirality: .right, confidence: 0.9)
+        let rightPoint = hand(.point, at: CGPoint(x: 0.7, y: 0.4), chirality: .right, confidence: 0.9)
         // 右手也比出劍指：主要的手不換，不會在兩隻手之間跳動
         #expect(s.select([leftPoint, rightPoint], now: 0.1).primary?.chirality == .left)
     }

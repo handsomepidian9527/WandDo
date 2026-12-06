@@ -21,6 +21,7 @@ struct ConsoleView: View {
                 wandSection
                 gestureSection
                 streamSection
+                workspaceSection
                 devicesSection
                 appearanceSection
                 activitySection
@@ -208,6 +209,8 @@ struct ConsoleView: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("手勢")
 
+            twoHandCard
+
             Picker("手部模式", selection: $model.handMode) {
                 ForEach(HandMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
@@ -235,6 +238,11 @@ struct ConsoleView: View {
                 row("iPad 鏡頭協作", model.hands.padCameraActive ? "使用中（只傳關鍵點，不傳影像）" : "未啟用")
             }
 
+            slider("辨識信心門檻", value: $model.handMinimumConfidence, range: 0.1...0.8, step: 0.05,
+                   display: "\(Int(model.handMinimumConfidence * 100))%",
+                   hint: "手被遮住或太暗時，信心低於這個值就暫停動作並顯示「看不清楚」。常誤判就調高，常說看不清楚就調低")
+            row("目前信心", model.hands.trackedHand.map { "\(Int($0.confidence * 100))%" } ?? "—")
+
             Text("忽略區").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
             Text("位於這些邊界外的手一律忽略：不會喚醒光球，也不會觸發手勢。預設忽略畫面下方 25%（鍵盤區）。")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
@@ -257,13 +265,89 @@ struct ConsoleView: View {
                 cheat("鎖定後慢慢移動", "拖曳視窗")
                 cheat("鎖定後快速揮動", "左／右半屏、最大化、最小化；朝副螢幕揮＝拋飛")
                 cheat("五指張開、再捏一次、再捏筆身", "解鎖")
-                cheat("握拳後五指張開", "視窗散開（Mission Control）")
+                cheat("握拳後五指張開", "視窗總覽（Mission Control）；用劍指指向視窗、捏合選取，張掌取消")
+                cheat("放開視窗後手放鬆，再五指張開停留約 0.7 秒", "叫出浮動面板；指向項目、捏合確認，張掌取消")
                 cheat("三指併攏橫揮", "切換左右桌面")
-                cheat("雙手模式：雙手捏合後拉開／靠攏", "縮放已鎖定的視窗")
+                cheat("雙手模式：抓住視窗 → 另一隻手入鏡 → 兩手都捏合（先後不拘）", "拉開放大、靠攏縮小")
+                cheat("雙手模式：縮放中放開任一隻手的捏合", "結束縮放，繼續抓著拖曳")
+                cheat("雙手模式：另一隻手在畫面中時", "再捏一次不會放開視窗，請張開主手放開")
                 cheat("雙手模式：雙手張掌向外推", "視窗散開")
             }
             Text("鎖定後手被遮蔽或移出鏡頭，1.5 秒內不會自動解鎖。")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+        }
+    }
+
+    // MARK: 2a-1. 雙手
+
+    private var twoHandCard: some View {
+        let hands = model.hands
+        let report = hands.activeSource == .pad ? hands.padReport : hands.macReport
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $model.twoHandEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("雙手模式（用兩隻手縮放視窗）").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
+                    Text(model.twoHandEnabled
+                         ? "目前：雙手模式。一隻手瞄準與拖曳，另一隻手加入就能縮放。"
+                         : "目前：單手模式（\(model.handMode.title)）。第二隻手不會被使用。")
+                        .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                }
+            }
+            .toggleStyle(.switch)
+            .accessibilityLabel("雙手模式")
+
+            row("鏡頭看到", "\(report.seen) 隻手")
+            row("目前可用", "\(report.usable) 隻手")
+            ForEach(report.hands, id: \.trackID) { entry in
+                row(HandCoordinator.sideName(entry.chirality), handLine(entry))
+            }
+            if model.twoHandEnabled, let status = hands.twoHandStatus.text {
+                row("雙手縮放", status)
+            }
+
+            DisclosureGroup("診斷（信心、忽略原因、鏡頭來源）") {
+                VStack(alignment: .leading, spacing: 6) {
+                    row("負責的鏡頭", hands.activeSource.map { $0 == .mac ? "Mac 鏡頭" : "iPad 鏡頭" } ?? "—")
+                    diagnostics("Mac 鏡頭", hands.macReport)
+                    if hands.padCameraActive { diagnostics("iPad 鏡頭", hands.padReport) }
+                    Text("平均信心是全部 21 個關節的平均；關鍵點信心是拇指尖、食指尖、手腕、中指根部裡最低的一個。雙手縮放看的是關鍵點信心。只顯示關鍵點數值，沒有任何影像。")
+                        .font(.caption).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 4)
+            }
+            .foregroundStyle(WandDoSettingsColors.primaryColor)
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func handLine(_ entry: TrackedHandReport) -> String {
+        if let exclusion = entry.exclusion { return "未使用：\(exclusion.text)" }
+        let minimum = Float(model.handMinimumConfidence)
+        if entry.hand.confidence < minimum || !entry.hand.keyJointsClear(minimum: minimum) {
+            return "暫時看不清楚"
+        }
+        let locked = model.hands.isLockedByHand
+        let role: String = switch (entry.role, locked) {
+        case (.primary, true): "主手・拖曳"
+        case (.secondary, true): "另一隻手・準備加入縮放"
+        case (.primary, false): "主手・瞄準"
+        default: "另一隻手・待命"
+        }
+        return "\(role)・\(HandCoordinator.postureName(entry.hand.posture))"
+    }
+
+    private func diagnostics(_ title: String, _ report: HandTrackingReport) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(title)：看到 \(report.seen)、可用 \(report.usable)").font(.callout.weight(.semibold))
+                .foregroundStyle(WandDoSettingsColors.primaryColor)
+            ForEach(report.hands, id: \.trackID) { entry in
+                let key = entry.hand.keyJointConfidence.map { "\(Int($0 * 100))%" } ?? "—"
+                let role = entry.role.map { $0 == .primary ? "主手" : "另一隻手" } ?? "未使用"
+                Text("#\(entry.trackID) \(HandCoordinator.sideName(entry.chirality))｜\(HandCoordinator.postureName(entry.hand.posture))｜平均 \(Int(entry.hand.confidence * 100))%｜關鍵點 \(key)｜\(role)\(entry.exclusion.map { "（\($0.text)）" } ?? "")")
+                    .font(.caption.monospacedDigit()).foregroundStyle(WandDoSettingsColors.secondaryColor)
+            }
         }
     }
 
@@ -283,6 +367,31 @@ struct ConsoleView: View {
             Text("→ \(action)").font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: 2c. 延伸桌面
+
+    private var workspaceSection: some View {
+        let assessment = model.workspaceAssessment
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("延伸桌面")
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: assessment.isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(assessment.isReady ? Color.green : Color.orange)
+                    .accessibilityHidden(true)
+                Text(assessment.headline).font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
+            }
+            ForEach(assessment.guidance, id: \.self) { line in
+                Text(line).font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Safari 分頁操作").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
+            Text(model.safariAutomationText).font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("用浮動面板的「分頁 → 新視窗／另一個視窗」。做法是在目的地用網址開分頁，成功後才關掉原分頁，所以捲動位置與表單內容不會跟過去；私密視窗與只有一個分頁的視窗不支援。")
+                .font(.caption).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: 2b. 串流

@@ -79,6 +79,22 @@ final class AppModel {
     var handMode: HandMode {
         didSet { UserDefaults.standard.set(handMode.rawValue, forKey: Keys.handMode); hands.mode = handMode }
     }
+    /// 切到雙手模式之前用的單手模式。關掉雙手模式時回到這裡。
+    private var lastSingleHandMode: HandMode {
+        didSet { UserDefaults.standard.set(lastSingleHandMode.rawValue, forKey: Keys.lastSingleHandMode) }
+    }
+    /// 雙手模式開關。只有使用者自己打開才會切換；關掉時回到原本的單手模式。
+    var twoHandEnabled: Bool {
+        get { handMode == .twoHand }
+        set {
+            if newValue, handMode != .twoHand {
+                lastSingleHandMode = handMode
+                handMode = .twoHand
+            } else if !newValue, handMode == .twoHand {
+                handMode = lastSingleHandMode == .twoHand ? .autoSingle : lastSingleHandMode
+            }
+        }
+    }
     /// 瞄準方式：劍指（預設）或自由指向／持筆。
     var aimStyle: AimStyle {
         didSet { UserDefaults.standard.set(aimStyle.rawValue, forKey: Keys.aimStyle); hands.aimStyle = aimStyle }
@@ -86,6 +102,10 @@ final class AppModel {
     /// 左右手在你的環境裡顛倒時打開。
     var invertChirality: Bool {
         didSet { UserDefaults.standard.set(invertChirality, forKey: Keys.invertChirality); hands.invertChirality = invertChirality }
+    }
+    /// 辨識信心門檻：低於這個值就暫停手勢動作（只保留預覽）。
+    var handMinimumConfidence: Double {
+        didSet { UserDefaults.standard.set(handMinimumConfidence, forKey: Keys.handConfidence); hands.minimumConfidence = Float(handMinimumConfidence) }
     }
     /// 忽略區：各邊忽略鏡頭畫面的比例。預設忽略下方 25%（鍵盤）。
     var ignoreTop: Double { didSet { saveIgnoreRegion() } }
@@ -136,6 +156,8 @@ final class AppModel {
         static let handMode = "wanddo.handMode"
         static let aimStyle = "wanddo.aimStyle"
         static let invertChirality = "wanddo.invertChirality"
+        static let handConfidence = "wanddo.handMinimumConfidence"
+        static let lastSingleHandMode = "wanddo.lastSingleHandMode"
         static let ignoreTop = "wanddo.ignoreTop"
         static let ignoreBottom = "wanddo.ignoreBottom"
         static let ignoreLeft = "wanddo.ignoreLeft"
@@ -162,8 +184,10 @@ final class AppModel {
 
         hands = HandCoordinator(engine: engine)
         handMode = defaults.string(forKey: Keys.handMode).flatMap(HandMode.init(rawValue:)) ?? .autoSingle
+        lastSingleHandMode = defaults.string(forKey: Keys.lastSingleHandMode).flatMap(HandMode.init(rawValue:)) ?? .autoSingle
         aimStyle = defaults.string(forKey: Keys.aimStyle).flatMap(AimStyle.init(rawValue:)) ?? .sword
         invertChirality = defaults.bool(forKey: Keys.invertChirality)
+        handMinimumConfidence = defaults.object(forKey: Keys.handConfidence) as? Double ?? 0.35
         let region = ActiveTrackingRegion.default
         ignoreTop = defaults.object(forKey: Keys.ignoreTop) as? Double ?? region.top
         ignoreBottom = defaults.object(forKey: Keys.ignoreBottom) as? Double ?? region.bottom
@@ -207,6 +231,7 @@ final class AppModel {
         hands.mode = handMode
         hands.aimStyle = aimStyle
         hands.invertChirality = invertChirality
+        hands.minimumConfidence = Float(handMinimumConfidence)
         hands.reach = cameraReach
         hands.smoothing = cameraSmoothing
         hands.region = ActiveTrackingRegion(top: ignoreTop, bottom: ignoreBottom, left: ignoreLeft, right: ignoreRight)
@@ -290,6 +315,24 @@ final class AppModel {
     // MARK: 鏡頭魔杖
 
     /// 鏡頭魔杖把手的位置映射到哪一塊範圍：指定的螢幕，或所有螢幕的聯集。
+    /// 目前的螢幕設定能不能做出「Mac 與 iPad 各顯示不同內容」的延伸桌面。
+    var workspaceAssessment: WorkspaceAssessment {
+        let states = displays.map {
+            WorkspaceDisplayState(id: $0.id, name: $0.name, isPrimary: $0.isPrimary, isMirrored: CGDisplayIsInMirrorSet($0.id) != 0)
+        }
+        return WorkspaceAssessment.assess(displays: states, streamedID: effectiveStreamDisplayID)
+    }
+
+    /// Safari 自動化的授權狀態（不會觸發授權視窗）。
+    var safariAutomationText: String {
+        switch SafariTabService.automationState() {
+        case .notRunning: "Safari 沒有在執行。第一次使用分頁操作時，系統會詢問是否允許 WandDo 控制 Safari。"
+        case .undetermined: "尚未授權。第一次使用分頁操作時，系統會詢問是否允許 WandDo 控制 Safari。"
+        case .denied: "已被拒絕。請到 系統設定 > 隱私權與安全性 > 自動化，允許 WandDo 控制 Safari。"
+        case .granted: "已允許。"
+        }
+    }
+
     var trackingBounds: CGRect {
         if let id = trackingDisplayPreference, let display = displays.first(where: { $0.id == id }) { return display.bounds }
         return QuartzGeometry.unionBounds(of: displays) ?? .zero
@@ -299,7 +342,7 @@ final class AppModel {
         switch camera.status {
         case .off: "已關閉"
         case .starting: "啟動中…"
-        case .searching: "鏡頭已開啟，沒有偵測到手（在忽略區內的手不會算）"
+        case .searching: "鏡頭已開啟，畫面中沒有看到手"
         case .tracking: "追蹤中：\(hands.summary)"
         case .denied: "尚未允許相機權限"
         case .noCamera: "找不到可用的鏡頭"

@@ -38,9 +38,10 @@ Trackpad gestures are great: drag, flick, spread your fingers, swipe between des
 | Flick left / right / up / down while locked | Snap to the left half, right half, maximize, or minimize. |
 | Flick toward another display | **Cast** the window onto that screen (your iPad, or back to your Mac). |
 | Open all five fingers · pinch again · squeeze again | Unlock. |
-| Make a fist, then open your hand | Spread all windows (Mission Control). |
+| Make a fist, then open your hand | Window overview (Mission Control). Point at a window and pinch to pick it; open your palm to cancel. |
+| Drop the window, relax, then hold an open palm ~0.7 s | Summon a floating control panel. Point at an item and pinch to confirm; open your palm to close. |
 | Three fingers together, swipe left or right | Switch desktops (Spaces). |
-| *Two-hand mode:* pinch with both hands, pull apart or push together | Resize the locked window. |
+| *Two-hand mode:* grab a window, bring in the other hand, pinch with both (any order), pull apart or push together | Resize the grabbed window. Release either pinch to stop resizing and keep dragging; open the main hand to drop. While the other hand is in view, pinching again does not drop the window. |
 | *Two-hand mode:* both palms open, push outward | Spread all windows. |
 
 A few details that matter:
@@ -117,7 +118,8 @@ WandDo/
 
 - **v0.2.0** — On-device Mac camera wand tracking, mid-air Squeeze lock, free window dragging, visible Mac Control Window
 
-- **v0.3.0** *(current)* — Two-finger aiming, pinch + Pencil Squeeze hybrid locking with a 1.5 s occlusion grace, trackpad-style spatial gestures (Mission Control, Spaces, native full-screen handling), handedness filtering, two-hand resize, keyboard-area ignore zone, Mac + iPad dual-camera fusion
+- **Unreleased (next version, in development)** — Overview pick, floating palette, Safari tab actions, aim/flick accuracy fixes (straightness + rest checks, pointer dead zone, stable target, confidence gate), on-screen state chips, extended-desktop status check. See the guide for what is and isn't verified on real hardware.
+- **v0.3.0** — Two-finger aiming, pinch + Pencil Squeeze hybrid locking with a 1.5 s occlusion grace, trackpad-style spatial gestures (Mission Control, Spaces, native full-screen handling), handedness filtering, two-hand resize, keyboard-area ignore zone, Mac + iPad dual-camera fusion
 
 - **v0.4.0** — Apple Pencil Pro Barrel Roll resize/switcher, TLS-PSK encrypted pairing, custom layouts & Homebrew Cask release
 
