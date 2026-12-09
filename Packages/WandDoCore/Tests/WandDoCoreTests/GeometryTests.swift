@@ -222,3 +222,39 @@ struct ViewportMapperTests {
         #expect(m.toSource(viewRect) == r)
     }
 }
+
+@Suite("Edge targets")
+struct EdgeTargetTests {
+    @Test func previewsMatchSnapFrames() {
+        let screen = display(1, CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let left = QuartzGeometry.edgeTarget(at: CGPoint(x: 4, y: 400), displays: [screen])
+        #expect(left?.action == .snapLeft)
+        #expect(left?.frame == CGRect(x: 0, y: 0, width: 500, height: 800))
+        let top = QuartzGeometry.edgeTarget(at: CGPoint(x: 500, y: 4), displays: [screen])
+        #expect(top?.action == .maximize)
+        #expect(top?.frame == screen.visibleBounds)
+        #expect(QuartzGeometry.edgeTarget(at: CGPoint(x: 500, y: 400), displays: [screen]) == nil)
+    }
+
+    @Test func crossingUsesTouchingOverlapOnly() {
+        let main = display(1, CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let side = display(2, CGRect(x: 1000, y: 200, width: 800, height: 400))
+        let screens = [main, side]
+        #expect(QuartzGeometry.edgeTarget(at: CGPoint(x: 990, y: 300), displays: screens)?.action == .cast(toDisplay: 2))
+        #expect(QuartzGeometry.edgeTarget(at: CGPoint(x: 990, y: 100), displays: screens)?.action == .snapRight)
+        #expect(QuartzGeometry.display(containing: CGPoint(x: 1001, y: 300), in: screens)?.id == 2)
+    }
+}
+
+@Suite("Low latency defaults")
+struct LowLatencyDefaultsTests {
+    @Test func gestureThresholds() {
+        #expect(AimGesture.Configuration().entryDwell == 0.04)
+        let grab = GrabThrowGesture.Configuration()
+        #expect(grab.pairingDelay == 0.04)
+        #expect(grab.openConfirm == 0.06)
+        #expect(grab.glitchGrace == 0.15)
+        #expect(grab.cooldown == 0.15)
+        #expect(OneEuroFilter().beta == 24)
+    }
+}

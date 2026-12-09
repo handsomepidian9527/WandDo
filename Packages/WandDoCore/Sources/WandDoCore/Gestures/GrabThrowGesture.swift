@@ -17,17 +17,17 @@ public struct GrabThrowGesture: WandGesturePlugin {
         /// 抓取位置往回推多久（握拳動作本身會讓手晃動）。
         public var lookback: TimeInterval = 0.15
         /// 放開之後，這段時間內不會再抓。
-        public var cooldown: TimeInterval = 0.5
+        public var cooldown: TimeInterval = 0.15
         /// 手掌張開要持續多久，才算放開。
-        public var openConfirm: TimeInterval = 0.15
+        public var openConfirm: TimeInterval = 0.06
         /// 變成其他姿勢要持續多久，才算放開。單幀漏判不會掉鎖。
-        public var glitchGrace: TimeInterval = 0.25
+        public var glitchGrace: TimeInterval = 0.15
         /// 手消失多久才放開（遮蔽寬限）。
         public var handLostGrace: TimeInterval = 1.5
         /// 手消失這麼久之後重新出現，要重新對齊拖曳。
         public var reappearGap: TimeInterval = 0.25
         /// 雙手模式下，一隻手握拳後等多久，看另一隻手是不是也要握（那是縮放，不是抓取）。
-        public var pairingDelay: TimeInterval = 0.12
+        public var pairingDelay: TimeInterval = 0.04
         public init() {}
     }
 
@@ -38,7 +38,7 @@ public struct GrabThrowGesture: WandGesturePlugin {
     public var configuration: Configuration
 
     private var state = State.idle
-    private var tracker = AimTracker()
+    private var tracker = AimTracker(entryDwell: 0.04)
     private var previousStable: HandPosture?
     private var lastRelease: TimeInterval = -.infinity
     private var lastSeen: TimeInterval?

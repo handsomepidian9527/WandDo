@@ -34,6 +34,7 @@ final class WandDoEngine {
     var targetTTL: TimeInterval = 3
 
     // 拖曳
+    private var edgeTarget: QuartzGeometry.EdgeTarget?
     private var drag: WindowDragSession?
     private var dragStartDisplay: DisplayID?
     private var dragLimiter = RateLimiter(hertz: WandDoEngine.dragRate)
@@ -128,6 +129,8 @@ final class WandDoEngine {
             current.frame = drag.frame(for: position)
             grabbed = current
             updateDrag(origin: drag.origin(for: position), now: now)
+            edgeTarget = source == .local && flickOnRelease ? QuartzGeometry.edgeTarget(at: position, displays: displayMonitor.displays) : nil
+            overlay.showSnapPreview(edgeTarget?.frame)
             overlay.show(orbAt: position, highlight: current.frame, grabbed: true)
             if source == .local { evaluateLocalFlick(at: position, now: now) }
             return
@@ -229,6 +232,10 @@ final class WandDoEngine {
             completeWithFlick(result, window: window)
             return
         }
+        if flickOnRelease, releasedAt != nil, drag != nil, let target = edgeTarget {
+            completeEdgeDrop(target, window: window)
+            return
+        }
         finishDrag(of: window, completedAction: nil, wasDragging: drag != nil)
         emit("放開：\(describe(window))")
         overlay.hoverEnded()
@@ -282,6 +289,8 @@ final class WandDoEngine {
     }
 
     private func clearDragState() {
+        edgeTarget = nil
+        overlay.showSnapPreview(nil)
         trailingFlush?.cancel()
         pendingOrigin = nil
         drag = nil
@@ -449,6 +458,30 @@ final class WandDoEngine {
         completeWithFlick(result, window: window)
     }
 
+    private func completeEdgeDrop(_ target: QuartzGeometry.EdgeTarget, window: WindowInfo) {
+        let finalOrigin = lastOrigin
+        clearDragState()
+        grabbed = nil
+        flickOnRelease = false
+        flickHint = nil
+        Task {
+            if let finalOrigin { await ax.drag(to: finalOrigin) }
+            await ax.endDrag()
+            if let frame = target.frame {
+                scanner.invalidate()
+                let windows = scanner.windows(maxAge: 0)
+                if let current = windows.first(where: { $0.id == window.id }) {
+                    let plan = WindowMovePlan(desiredFrame: frame, targetBounds: frame)
+                    _ = await ax.perform(.move(plan), window: current, siblings: windows.filter { $0.pid == current.pid })
+                }
+            } else {
+                await perform(target.action, windowID: window.id)
+            }
+            onLockChange?(LockState(isLocked: false, appName: window.ownerName, windowTitle: window.title, completedAction: target.action))
+            overlay.hoverEnded()
+        }
+    }
+
     /// 先停止拖曳，再執行排版／Cast，最後自動解鎖。
     private func completeWithFlick(_ result: FlickResult, window: WindowInfo) {
         flickHint = nil
@@ -525,9 +558,6 @@ final class WandDoEngine {
         if let updated { remember(updated) }
 
         let center = CGPoint(x: finalFrame.midX, y: finalFrame.midY)
-        if case .cast = action {
-            overlay.playCast(from: CGPoint(x: target.frame.midX, y: target.frame.midY), to: center)
-        }
         if case .minimize = plan {
             overlay.hoverEnded()
         } else {

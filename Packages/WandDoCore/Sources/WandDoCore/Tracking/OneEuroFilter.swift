@@ -16,7 +16,7 @@ public struct OneEuroFilter: Sendable, Equatable {
     private var lastDerivative: Double = 0
     private var lastTime: TimeInterval = 0
 
-    public init(minCutoff: Double = 1.2, beta: Double = 12, derivativeCutoff: Double = 1.0) {
+    public init(minCutoff: Double = 1.2, beta: Double = 24, derivativeCutoff: Double = 1.0) {
         self.minCutoff = minCutoff
         self.beta = beta
         self.derivativeCutoff = derivativeCutoff
@@ -67,7 +67,7 @@ public struct OneEuroFilter2D: Sendable, Equatable {
     private var x: OneEuroFilter
     private var y: OneEuroFilter
 
-    public init(minCutoff: Double = 1.2, beta: Double = 12, derivativeCutoff: Double = 1.0) {
+    public init(minCutoff: Double = 1.2, beta: Double = 24, derivativeCutoff: Double = 1.0) {
         x = OneEuroFilter(minCutoff: minCutoff, beta: beta, derivativeCutoff: derivativeCutoff)
         y = x
     }

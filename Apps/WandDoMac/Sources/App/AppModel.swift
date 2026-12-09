@@ -185,7 +185,7 @@ final class AppModel {
         trackingDisplayPreference = Self.load(Keys.trackingDisplay)
         cameraEnabled = defaults.bool(forKey: Keys.cameraEnabled)
         cameraReach = defaults.object(forKey: Keys.cameraReach) as? Double ?? 0.8
-        cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 1.0
+        cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 0.55
         cameraFlickSpeed = defaults.object(forKey: Keys.cameraFlick) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.flickSpeed)
         cameraCastSpeed = defaults.object(forKey: Keys.cameraCast) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.castSpeed)
 

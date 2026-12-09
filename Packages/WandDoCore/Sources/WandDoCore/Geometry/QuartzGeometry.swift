@@ -114,6 +114,36 @@ public enum QuartzGeometry {
         return best.mapValues(\.id)
     }
 
+    /// A release near a display edge, with the exact frame to preview and apply.
+    public struct EdgeTarget: Sendable, Equatable {
+        public let action: WindowAction
+        public let frame: CGRect?
+    }
+
+    public static func edgeTarget(at point: CGPoint, displays: [DisplayInfo], zone: CGFloat = 32) -> EdgeTarget? {
+        guard zone > 0, let display = display(containing: point, in: displays) else { return nil }
+        let bounds = display.bounds
+        let candidates: [(FlickDirection, CGFloat)] = [
+            (.left, point.x - bounds.minX), (.right, bounds.maxX - point.x),
+            (.up, point.y - bounds.minY)
+        ]
+        guard let edge = candidates.filter({ $0.1 >= 0 && $0.1 <= zone }).min(by: { $0.1 < $1.1 })?.0 else { return nil }
+        // Only an actually touching display that overlaps this point opens a crossing.
+        let adjacent = displays.first { other in
+            guard other.id != display.id else { return false }
+            let r = other.bounds
+            switch edge {
+            case .left: return abs(r.maxX - bounds.minX) <= 1 && point.y >= r.minY && point.y < r.maxY
+            case .right: return abs(r.minX - bounds.maxX) <= 1 && point.y >= r.minY && point.y < r.maxY
+            case .up: return abs(r.maxY - bounds.minY) <= 1 && point.x >= r.minX && point.x < r.maxX
+            case .down: return false
+            }
+        }
+        if let adjacent { return EdgeTarget(action: .cast(toDisplay: adjacent.id), frame: nil) }
+        let action: WindowAction = edge == .left ? .snapLeft : edge == .right ? .snapRight : .maximize
+        return EdgeTarget(action: action, frame: snapFrame(for: action, in: display.visibleBounds))
+    }
+
     /// 把指標限制在「真正存在的螢幕」內。
     ///
     /// 手的位置是映射到所有螢幕的外接矩形，但螢幕排列不一定是矩形（例如副螢幕比主螢幕矮），

@@ -162,6 +162,14 @@ struct ConsoleView: View {
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if model.displays.count > 1 {
+                Text("已偵測 \(model.displays.count) 塊螢幕：\(model.displays.map(\.name).joined(separator: " ↔ ")) — 可直接拖曳或甩向相鄰螢幕")
+                    .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+            } else {
+                Text("在 macOS 控制中心開啟 Sidecar 即可將 iPad 變為延伸螢幕，或選配安裝 WandDoPad")
+                    .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+            }
+
             Picker("瞄準範圍", selection: $model.trackingDisplayPreference) {
                 Text("所有螢幕").tag(DisplayID?.none)
                 ForEach(model.displays) { Text($0.name).tag(Optional($0.id)) }

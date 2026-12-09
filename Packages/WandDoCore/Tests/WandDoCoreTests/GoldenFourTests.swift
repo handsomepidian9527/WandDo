@@ -95,6 +95,25 @@ struct AimGestureTests {
         #expect(r.count(where: \.isAim) > 0)
     }
 
+    @Test func pluginAimsAfterFortyMilliseconds() {
+        var gesture = AimGesture()
+        let primary = GestureHand(observation: hand(.openPalm), stablePosture: .openPalm)
+        #expect(gesture.update(GestureInput(now: 1, primary: primary)).commands.isEmpty)
+        #expect(gesture.update(GestureInput(now: 1.03, primary: primary)).commands.isEmpty)
+        let aimed = gesture.update(GestureInput(now: 1.041, primary: primary))
+        #expect(aimed.commands.contains { $0.isAim })
+    }
+
+    @Test func grabCanBeginAfterTheSameShortAim() {
+        var gesture = GrabThrowGesture()
+        let open = GestureHand(observation: hand(.openPalm), stablePosture: .openPalm)
+        let fist = GestureHand(observation: hand(.fist), stablePosture: .fist)
+        _ = gesture.update(GestureInput(now: 1, primary: open))
+        _ = gesture.update(GestureInput(now: 1.041, primary: open))
+        let grabbed = gesture.update(GestureInput(now: 1.05, primary: fist))
+        #expect(grabbed.commands.contains { $0.isGrabBegan })
+    }
+
     @Test func anyRelaxedPostureAimsNotJustTheSwordPose() {
         for posture in [HandPosture.openPalm, .other, .point, .threeFingers] {
             var r = EngineRunner()

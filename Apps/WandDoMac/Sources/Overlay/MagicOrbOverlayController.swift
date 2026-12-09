@@ -99,6 +99,15 @@ final class MagicOrbOverlayController {
         scheduleFade(after: grabbed ? 3 : WandDoConstants.overlayFadeDelay)
     }
 
+    func showSnapPreview(_ frame: CGRect?) {
+        let converted = frame.map { displayMonitor.appKitRect(fromQuartz: $0) }
+        for entry in entries.values {
+            let screen = entry.screen.frame
+            let local = converted.flatMap { $0.intersects(screen) ? $0.offsetBy(dx: -screen.minX, dy: -screen.minY) : nil }
+            entry.canvas.setSnapPreview(local)
+        }
+    }
+
     /// 筆尖離開感應區：1 秒後淡出。
     func hoverEnded() {
         scheduleFade(after: WandDoConstants.overlayFadeDelay)

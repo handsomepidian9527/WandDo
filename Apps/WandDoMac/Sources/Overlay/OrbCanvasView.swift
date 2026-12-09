@@ -8,6 +8,7 @@ final class OrbCanvasView: NSView {
     private static let orbBox: CGFloat = 160
 
     private let highlightLayer = CAShapeLayer()
+    private let previewLayer = CAShapeLayer()
     private let orbLayer = CALayer()
     private let glow = CAGradientLayer()
     private let ringOuter = CAShapeLayer()
@@ -39,6 +40,7 @@ final class OrbCanvasView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         highlightLayer.frame = bounds
+        previewLayer.frame = bounds
         if let highlightRect { highlightLayer.path = Self.roundedPath(highlightRect) }
         CATransaction.commit()
     }
@@ -48,6 +50,10 @@ final class OrbCanvasView: NSView {
     private func buildLayers() {
         guard let root = layer else { return }
         let box = Self.orbBox
+
+        previewLayer.lineWidth = 2
+        previewLayer.isHidden = true
+        root.addSublayer(previewLayer)
 
         highlightLayer.lineWidth = 2.5
         highlightLayer.shadowOpacity = 0.9
@@ -132,6 +138,11 @@ final class OrbCanvasView: NSView {
         starRing.strokeColor = NSColor(p.highlight.withAlpha(0.85)).cgColor
         starRing.isHidden = !style.showsStarRing
 
+        previewLayer.fillColor = NSColor(p.accentStart.withAlpha(0.16)).cgColor
+        previewLayer.strokeColor = NSColor(p.accentStart.withAlpha(0.75)).cgColor
+        previewLayer.shadowColor = NSColor(p.accentStart).cgColor
+        previewLayer.shadowOpacity = 0.5
+        previewLayer.shadowRadius = 12
         highlightLayer.strokeColor = NSColor(p.windowBorder.withAlpha(0.95)).cgColor
         highlightLayer.fillColor = NSColor(p.windowBorder.withAlpha(0.07)).cgColor
         highlightLayer.shadowColor = NSColor(p.windowBorder).cgColor
@@ -190,6 +201,14 @@ final class OrbCanvasView: NSView {
         setGrabbed(grabbed)
     }
 
+    func setSnapPreview(_ frame: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer.path = frame.map { Self.roundedPath($0) }
+        previewLayer.isHidden = frame == nil
+        CATransaction.commit()
+    }
+
     private func setGrabbed(_ grabbed: Bool) {
         guard grabbed != isGrabbed else { return }
         isGrabbed = grabbed
@@ -200,6 +219,7 @@ final class OrbCanvasView: NSView {
         ringInner.transform = scale(grabbed ? 0.72 : 1)
         ringOuter.transform = scale(grabbed ? 0.86 : 1)
         core.transform = scale(grabbed ? 1.25 : 1)
+        core.colors = grabbed ? [NSColor.white.cgColor, NSColor(theme.palette.accentEnd).cgColor] : [NSColor(theme.palette.highlight).cgColor, NSColor(theme.palette.accentStart).cgColor]
         glow.transform = scale(grabbed ? 0.85 : 1)
         CATransaction.commit()
     }

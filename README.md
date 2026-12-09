@@ -14,6 +14,10 @@
 
 ![WandDo Desk Setup](docs/references/wanddo_01_desk_setup.jpg)
 
+**Second display:** Use native Apple Sidecar from macOS Control Center for an extended iPad display; WandDo can control windows across it without WandDoPad. Alternatively, use WandDoPad for custom streaming and optional dual-camera assistance. Sidecar latency depends on the connection.
+
+**Roadmap:** Minimal Apple Pencil Pro object and trajectory tracking independent of orientation, plus barrel haptic feedback.
+
 ## Why WandDo?
 
 Trackpad gestures are great: drag, flick, spread your fingers, swipe between desktops. But they only work *on* the trackpad. Touch-screen Macs don't exist, and Apple's Sidecar leaves the **Apple Pencil Pro's best hardware tricks** (Squeeze haptics, Hover, and future Barrel Roll) locked away from macOS window management. Hovering 1 cm above glass isn't how a wand feels either.
@@ -31,8 +35,8 @@ Trackpad gestures are great: drag, flick, spread your fingers, swipe between des
 ## What You Can Do — the Golden Four
 | # | Gesture | What happens |
 | --- | --- | --- |
-| ① Aim | Raise one hand into the upper active area (~0.15 s) | The orb floats in, follows your palm, and softly snaps to the window under it. No special pose needed. |
-| ② Grab & throw | Make a **fist or pinch and hold** → move → **open your hand** | Grab the highlighted window, drag it, drop it. Moving fast as you open: snap left/right half, maximize, minimize, or cast to the next display. A 0.25 s debounce means one missed camera frame never drops the window. |
+| ① Aim | Raise one hand into the upper active area (~0.04 s after the posture stabilizes) | The orb floats in, follows your palm, and softly snaps to the window under it. No special pose needed. |
+| ② Grab & throw | Make a **fist or pinch and hold** → move → **open your hand** | Grab the highlighted window, drag it, drop it. Moving fast as you open: snap left/right half, maximize, minimize, or cast to the next display. A 0.15 s grace period protects against brief posture misclassification. |
 | ③ Two-hand expand | Both hands **fist or pinch** (any order), pull apart / push together | Resize the window under your hands, with no prior grab. Pulled very large on release = maximize; very small = minimize. |
 | ③ Two-hand spread | Both palms open, flick **outward** fast | Mission Control. Then point, make a fist/pinch to pick; a quick sideways swipe cancels. |
 | ④ Palm swipe | One open palm, swipe fast **left or right** | Switch desktops — or sweep the window to the neighbouring display (setting). |

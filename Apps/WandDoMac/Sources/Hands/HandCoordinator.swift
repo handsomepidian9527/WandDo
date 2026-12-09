@@ -39,7 +39,7 @@ final class HandCoordinator {
     /// 手的移動範圍（佔有效範圍的比例）。
     var reach = 0.8
     /// 平滑度 0...1。
-    var smoothing = 1.0 {
+    var smoothing = 0.55 {
         didSet { filter.minCutoff = 3.0 - 2.5 * min(max(smoothing, 0), 1) }
     }
 
@@ -86,7 +86,7 @@ final class HandCoordinator {
     @ObservationIgnored private var gestures: GestureEngine
     /// 目前的抓取是不是手勢自己發起的（相對於 Apple Pencil Squeeze 或 iPad）。
     @ObservationIgnored private var handGrabActive = false
-    @ObservationIgnored private var filter = OneEuroFilter2D(minCutoff: 1.75, beta: 12)
+    @ObservationIgnored private var filter = OneEuroFilter2D(minCutoff: 1.75, beta: 24)
     @ObservationIgnored private var macReading: DualCameraFusion.Reading?
     @ObservationIgnored private var padReading: DualCameraFusion.Reading?
     @ObservationIgnored private var lastIngest: TimeInterval = 0
@@ -109,7 +109,7 @@ final class HandCoordinator {
         var gestureConfiguration = GestureEngineConfiguration()
         gestureConfiguration.aspectRatio = Self.cameraAspect
         gestures = GestureEngine(configuration: gestureConfiguration)
-        smoothing = 1.0
+        smoothing = 0.55
         engine.modalConfirm = { [weak self] in self?.confirmFromPencil() ?? false }
     }
 
