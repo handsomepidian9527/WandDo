@@ -471,6 +471,20 @@ struct PalmSwipeGestureTests {
         #expect(left.has(.palmSwipe(.left)))
     }
 
+    @Test func curledFingersCanSwipeAtModerateSpeed() {
+        var r = EngineRunner()
+        r.run(0.4, hand(.other, CGPoint(x: 0.3, y: 0.4)))
+        sweep(from: 0.3, to: 0.58, over: 0.35, posture: .other, into: &r)
+        #expect(r.has(.palmSwipe(.right)))
+    }
+
+    @Test func pinchCannotSwipe() {
+        var r = EngineRunner()
+        r.run(0.4, hand(.pinch, CGPoint(x: 0.3, y: 0.4)))
+        sweep(from: 0.3, to: 0.7, over: 0.3, posture: .pinch, into: &r)
+        #expect(r.count(where: \.isSwipe) == 0)
+    }
+
     @Test func slowlyMovingTheHandOnlyAimsAndNeverSwipes() {
         var r = EngineRunner()
         r.run(0.4, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))

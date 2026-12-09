@@ -57,7 +57,7 @@ final class FaceGuardController {
         let defaults = UserDefaults.standard
         basicEnabled = defaults.object(forKey: Keys.basic) as? Bool ?? true
         ownerEnabled = defaults.bool(forKey: Keys.owner)
-        ownerThreshold = defaults.object(forKey: Keys.threshold) as? Double ?? 0.45
+        ownerThreshold = defaults.object(forKey: Keys.threshold) as? Double ?? 0.55
         do {
             templates = try store.load()
         } catch {
@@ -112,8 +112,8 @@ final class FaceGuardController {
 
     private func pushSettings() {
         var settings = FaceCheckSettings()
-        settings.enabled = !guardLogic.isIdle || isEnrolling
-        settings.interval = isEnrolling ? 0.3 : guardLogic.configuration.checkInterval
+        settings.enabled = true
+        settings.interval = 0.3
         settings.wantsOwnerDistance = guardLogic.ownerActive
         settings.templates = templates
         onSettingsChange?(settings)

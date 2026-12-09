@@ -39,7 +39,7 @@ final class HandCoordinator {
     /// 手的移動範圍（佔有效範圍的比例）。
     var reach = 0.8
     /// 平滑度 0...1。
-    var smoothing = 0.5 {
+    var smoothing = 1.0 {
         didSet { filter.minCutoff = 3.0 - 2.5 * min(max(smoothing, 0), 1) }
     }
 
@@ -109,7 +109,7 @@ final class HandCoordinator {
         var gestureConfiguration = GestureEngineConfiguration()
         gestureConfiguration.aspectRatio = Self.cameraAspect
         gestures = GestureEngine(configuration: gestureConfiguration)
-        smoothing = 0.5
+        smoothing = 1.0
         engine.modalConfirm = { [weak self] in self?.confirmFromPencil() ?? false }
     }
 
@@ -128,9 +128,11 @@ final class HandCoordinator {
 
     // MARK: 輸入
 
-    func ingestLocal(_ frame: HandFrame) {
+    func ingestLocal(_ frame: HandFrame, faceBoxes: [CGRect] = []) {
         guard pausedReason == nil else { macReading = nil; return }
-        macReading = reading(from: frame, selector: &macSelector)
+        let filter = FaceOverlapIgnore()
+        let usable = HandFrame(hands: frame.hands.filter { !filter.ignores($0, faces: faceBoxes) })
+        macReading = reading(from: usable, selector: &macSelector)
         process()
     }
 
@@ -423,7 +425,7 @@ final class HandCoordinator {
         switch palmSwipeAction {
         case .switchSpace:
             SystemActions.switchSpace(direction)
-            onEvent?(direction == .left ? "切換到左邊的桌面" : "切換到右邊的桌面")
+            onEvent?(direction == .left ? "偵測到單掌左拂：已送出 Control＋左方向鍵切換桌面" : "偵測到單掌右拂：已送出 Control＋右方向鍵切換桌面")
         case .sweepWindow:
             let displays = engine.displayMonitor.displays
             guard let target = engine.currentTarget,
@@ -437,6 +439,7 @@ final class HandCoordinator {
                 onEvent?(direction == .left ? "左邊沒有螢幕" : "右邊沒有螢幕")
                 return
             }
+            onEvent?(direction == .left ? "偵測到單掌左拂：正在將視窗掃向左側螢幕" : "偵測到單掌右拂：正在將視窗掃向右側螢幕")
             Task { await engine.perform(.cast(toDisplay: id), windowID: target.id) }
         }
     }

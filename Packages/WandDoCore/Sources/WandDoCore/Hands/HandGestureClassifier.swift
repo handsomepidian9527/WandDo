@@ -133,7 +133,7 @@ public struct HandAnalyzer: Sendable {
             pinchPoint: userView(pinch),
             palmCenter: userView(palm),
             confidence: pose.meanConfidence,
-            keyJointConfidence: keyConfidence
+            keyJointConfidence: keyConfidence, wrist: userView(wrist)
         )
     }
 }

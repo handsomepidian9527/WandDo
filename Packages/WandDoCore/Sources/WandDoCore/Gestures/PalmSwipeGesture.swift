@@ -26,13 +26,15 @@ public struct PalmSwipeGesture: WandGesturePlugin {
     public let priority = 30
     public var detector = SwipeDetector()
 
-    public init() {}
+    public init() { detector.minimumSpeed = 0.7 }
 
     public mutating func reset() { detector.reset() }
 
     public mutating func update(_ input: GestureInput) -> GestureOutput {
         guard !input.isSuppressed, !input.externalGrab, input.mode == .normal, !input.penMode,
-              let hand = input.primary, hand.stablePosture == .openPalm,
+              let hand = input.primary,
+              hand.observation.posture != .fist, hand.observation.posture != .pinch,
+              hand.stablePosture != .fist, hand.stablePosture != .pinch,
               !(input.twoHandEnabled && input.secondary != nil)
         else {
             detector.reset()

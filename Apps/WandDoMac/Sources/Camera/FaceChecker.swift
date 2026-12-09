@@ -9,7 +9,7 @@ import WandDoCore
 /// - `VNGenerateImageFeaturePrintRequest`：只在啟用認主、或註冊時，對臉部裁切區域算特徵向量。
 ///   特徵向量不是照片，也不能還原成照片；它只用來和已註冊的樣本比距離。
 struct FaceCheckSettings: Sendable {
-    /// 是否做臉部檢查（基礎防護或認主任一啟用）。
+    /// 是否做臉部檢查（臉部重疊忽略也需要）。
     var enabled = false
     var interval: TimeInterval = 0.75
     /// 啟用認主：需要為臉計算與樣本的距離。
@@ -20,6 +20,7 @@ struct FaceCheckSettings: Sendable {
 
 struct FaceCheckResult: Sendable {
     var faces: [FaceReading]
+    var faceBoxes: [CGRect]
     /// 註冊精靈要求擷取時，這次擷取到的特徵向量（封存資料）。
     var enrollmentSample: Data?
 }
@@ -62,7 +63,7 @@ final class FaceChecker: @unchecked Sendable {
            let print = featurePrint(of: observations[0].boundingBox, handler: handler) {
             sample = try? NSKeyedArchiver.archivedData(withRootObject: print, requiringSecureCoding: true)
         }
-        return FaceCheckResult(faces: faces, enrollmentSample: sample)
+        return FaceCheckResult(faces: faces, faceBoxes: observations.map(\.boundingBox), enrollmentSample: sample)
     }
 
     /// 只對臉部區域（稍微放大）算特徵向量。

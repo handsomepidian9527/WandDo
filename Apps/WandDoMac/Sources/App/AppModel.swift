@@ -185,7 +185,7 @@ final class AppModel {
         trackingDisplayPreference = Self.load(Keys.trackingDisplay)
         cameraEnabled = defaults.bool(forKey: Keys.cameraEnabled)
         cameraReach = defaults.object(forKey: Keys.cameraReach) as? Double ?? 0.8
-        cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 0.5
+        cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 1.0
         cameraFlickSpeed = defaults.object(forKey: Keys.cameraFlick) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.flickSpeed)
         cameraCastSpeed = defaults.object(forKey: Keys.cameraCast) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.castSpeed)
 
@@ -251,10 +251,10 @@ final class AppModel {
         hands.reach = cameraReach
         hands.smoothing = cameraSmoothing
         hands.region = ActiveTrackingRegion(top: ignoreTop, bottom: ignoreBottom, left: ignoreLeft, right: ignoreRight)
-        camera.onFrame = { [weak self] frame in
+        camera.onFrame = { [weak self] frame, faceBoxes in
             guard let self else { return }
             if frame.hands.isEmpty && !camera.status.isRunning { hands.clearLocal() }
-            hands.ingestLocal(frame)
+            hands.ingestLocal(frame, faceBoxes: faceBoxes)
         }
         hands.start()
         applyFlickConfiguration()

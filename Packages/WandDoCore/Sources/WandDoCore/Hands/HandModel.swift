@@ -85,6 +85,7 @@ public struct HandObservation: Codable, Sendable, Equatable {
     /// 手掌中心（手腕與中指根部的中點）。用於忽略區判定與揮動偵測。
     public var palmCenter: CGPoint
     /// 0...1。所有關節的平均信心度。
+    public var wrist: CGPoint?
     public var confidence: Float
     /// 0...1。捏合與手掌需要的關鍵點（拇指尖、食指尖、手腕、中指根部）中**最低**的信心度。
     /// 平均信心度可能很高，卻剛好看不清楚拇指或食指；雙手縮放靠的就是這幾個點。
@@ -93,13 +94,14 @@ public struct HandObservation: Codable, Sendable, Equatable {
 
     public init(
         chirality: Chirality?, posture: HandPosture, pointTip: CGPoint, pinchPoint: CGPoint, palmCenter: CGPoint,
-        confidence: Float, keyJointConfidence: Float? = nil
+        confidence: Float, keyJointConfidence: Float? = nil, wrist: CGPoint? = nil
     ) {
         self.chirality = chirality
         self.posture = posture
         self.pointTip = pointTip
         self.pinchPoint = pinchPoint
         self.palmCenter = palmCenter
+        self.wrist = wrist
         self.confidence = confidence
         self.keyJointConfidence = keyJointConfidence
     }

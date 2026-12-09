@@ -56,7 +56,7 @@ public struct FaceGuardConfiguration: Sendable, Equatable {
     /// 進階：只接受已註冊的本人。預設關閉，要使用者主動啟用並註冊。
     public var ownerEnabled = false
     /// 特徵距離門檻：小於等於這個值視為本人。越大越寬鬆（越容易把別人當成你）。
-    public var ownerThreshold: Float = 0.45
+    public var ownerThreshold: Float = 0.55
     /// 多久檢查一次（秒）。省電。
     public var checkInterval: TimeInterval = 0.75
     /// 連續幾次檢查都不合格才暫停（避免眨眼、偏頭一下就暫停）。
