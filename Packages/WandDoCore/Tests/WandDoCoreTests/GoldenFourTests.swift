@@ -559,6 +559,12 @@ struct TwoHandExpandGestureTests {
 
 @Suite("黃金 4 式 ④：單掌橫拂")
 struct PalmSwipeGestureTests {
+    private func swipeRunner() -> EngineRunner {
+        var c = GestureEngineConfiguration()
+        c.palmSwipeEnabled = true
+        return EngineRunner(configuration: c)
+    }
+
     private func sweep(from x0: Double, to x1: Double, over duration: TimeInterval, posture: HandPosture = .openPalm, into r: inout EngineRunner) {
         let steps = Int((duration * 30).rounded())
         for i in 1...steps {
@@ -567,26 +573,34 @@ struct PalmSwipeGestureTests {
         }
     }
 
+    @Test func disabledByDefaultToAvoidFalseTriggers() {
+        var r = EngineRunner()
+        r.run(0.4, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
+        sweep(from: 0.3, to: 0.7, over: 0.3, into: &r)
+        #expect(!r.engine.isPalmArmed)
+        #expect(r.count(where: \.isSwipe) == 0)
+    }
+
     @Test func aFastOpenPalmSweepSwitchesInThatDirection() {
-        var right = EngineRunner()
+        var right = swipeRunner()
         right.run(0.4, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.7, over: 0.3, into: &right)
         #expect(right.has(.palmSwipe(.right)))
-        var left = EngineRunner()
+        var left = swipeRunner()
         left.run(0.4, hand(.openPalm, CGPoint(x: 0.7, y: 0.4)))
         sweep(from: 0.7, to: 0.3, over: 0.3, into: &left)
         #expect(left.has(.palmSwipe(.left)))
     }
 
     @Test func curledFingersWithoutOpenPalmStartCannotSwipe() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.4, hand(.other, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.65, over: 0.3, posture: .other, into: &r)
         #expect(r.count(where: \.isSwipe) == 0)
     }
 
     @Test func openPalmStartCanBlurToOtherDuringFastSwipe() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.2, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
         #expect(r.engine.isPalmArmed)
         sweep(from: 0.3, to: 0.65, over: 0.24, posture: .other, into: &r)
@@ -594,7 +608,7 @@ struct PalmSwipeGestureTests {
     }
 
     @Test func pauseBeforeFastSwipeStillTriggersViaSubWindow() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         // 先張掌停頓 0.3 秒，再快速揮過 0.25（傳統整段平均會被稀釋到 < 0.7）
         r.run(0.3, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.56, over: 0.18, posture: .openPalm, into: &r)
@@ -602,7 +616,7 @@ struct PalmSwipeGestureTests {
     }
 
     @Test func briefDropoutMidSwipeRecoversWithinGrace() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.2, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
         r.run(0.06, hand(.openPalm, CGPoint(x: 0.4, y: 0.4)))
         // 短暫掉手 0.06 秒（<= 0.08s 容錯）
@@ -612,14 +626,14 @@ struct PalmSwipeGestureTests {
     }
 
     @Test func pinchCannotSwipe() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.4, hand(.pinch, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.7, over: 0.3, posture: .pinch, into: &r)
         #expect(r.count(where: \.isSwipe) == 0)
     }
 
     @Test func slowlyMovingTheHandOnlyAimsAndNeverSwipes() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.4, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.7, over: 1.5, into: &r)
         #expect(r.count(where: \.isSwipe) == 0)
@@ -627,21 +641,21 @@ struct PalmSwipeGestureTests {
     }
 
     @Test func aMostlyVerticalSweepIsNotASwipe() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.4, hand(.openPalm, CGPoint(x: 0.5, y: 0.2)))
         for i in 1...9 { r.run(1.0 / 30, hand(.openPalm, CGPoint(x: 0.5 + 0.01 * Double(i), y: 0.2 + 0.05 * Double(i)))) }
         #expect(r.count(where: \.isSwipe) == 0)
     }
 
     @Test func aFistOrPinchSweepIsNotASwipe() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.4, hand(.fist, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.7, over: 0.3, posture: .fist, into: &r)
         #expect(r.count(where: \.isSwipe) == 0)
     }
 
     @Test func swipeHasACooldown() {
-        var r = EngineRunner()
+        var r = swipeRunner()
         r.run(0.4, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
         sweep(from: 0.3, to: 0.7, over: 0.3, into: &r)
         sweep(from: 0.7, to: 0.3, over: 0.3, into: &r)

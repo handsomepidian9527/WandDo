@@ -52,7 +52,7 @@ public struct PalmSwipeGesture: WandGesturePlugin {
 
     public mutating func update(_ input: GestureInput) -> GestureOutput {
         if lastEpoch != input.sourceEpoch { reset(); lastEpoch = input.sourceEpoch }
-        guard !input.isSuppressed, !input.externalGrab, input.mode == .normal, !input.penMode,
+        guard input.palmSwipeEnabled, !input.isSuppressed, !input.externalGrab, input.mode == .normal, !input.penMode,
               !(input.twoHandEnabled && input.secondary != nil),
               input.now >= input.quietUntil
         else {

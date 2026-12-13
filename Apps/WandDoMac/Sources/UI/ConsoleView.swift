@@ -283,17 +283,18 @@ struct ConsoleView: View {
                 cheat("② 張開手", "放下；放開前手帶著明顯速度，就順勢左／右半屏、最大化、最小化，朝副螢幕＝拋飛")
                 cheat("③ 雙手都握拳或捏合，拉開／合攏（不用先抓視窗）", "放大／縮小；拉很大放開＝最大化，縮很小放開＝最小化")
                 cheat("③ 雙手張掌，快速向外一撥", "視窗散開（Mission Control）；之後單手指向、握拳選取，快速橫拂取消")
-                cheat("④ 單手張掌，快速左右橫拂", "切換桌面，或把視窗掃向相鄰螢幕（下方設定）")
+                cheat("④ 單手張掌，快速左右橫拂（目前暫停）", "實機體驗待優化，已暫時停用避免干擾跨屏移動")
                 cheat("Apple Pencil Pro 輕捏（Squeeze）", "抓取與放開；手只負責帶著視窗移動，張掌放開")
             }
             Text("手被遮蔽或移出鏡頭，1.5 秒內不會自動放下；單幀漏判不會掉鎖（張開要持續約 0.15 秒、其他姿勢要持續約 0.25 秒才放開）。雙手縮放要「兩手都握拳或捏合」，講話時比畫不會誤縮放。")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Picker("單掌橫拂", selection: $model.palmSwipeAction) {
+            Picker("單掌橫拂（目前暫停）", selection: $model.palmSwipeAction) {
                 ForEach(PalmSwipeAction.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .accessibilityLabel("單掌橫拂的動作")
+            .disabled(true)
+            .accessibilityLabel("單掌橫拂的動作（目前暫停）")
             Button("叫出浮動面板（含 Safari 分頁操作）") { model.hands.openPaletteFromUI() }
                 .accessibilityHint("手勢不再提供叫出面板的動作，改由這裡叫出；叫出後用手指向項目、握拳或捏合確認")
         }

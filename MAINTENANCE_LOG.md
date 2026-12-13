@@ -5,6 +5,24 @@
 
 ---
 
+## [2026-12-13] 暫停單掌橫拂功能並保留 Issue 追蹤＋跨螢幕放手跳過拋飛／貼邊（建置與安裝完成，穩定版收斂點）
+
+- **變更與範圍**：
+  - `Packages/WandDoCore/Sources/WandDoCore/Gestures/GestureEngine.swift`、`WandGesturePlugin.swift`、`PalmSwipeGesture.swift`：新增 `GestureEngineConfiguration.palmSwipeEnabled = false` 與 `GestureInput.palmSwipeEnabled`（預設停用單掌橫拂，保留既有程式碼與單元測試作為後續 Issue 追蹤）。
+  - `Apps/WandDoMac/Sources/UI/ConsoleView.swift`：主控台標註「單掌橫拂（目前暫停）」並暫時停用動作選擇器，避免干擾基本跨螢幕操作。
+  - `Apps/WandDoMac/Sources/Engine/WandDoEngine.swift`：`endGrab(releasedAt:)` 判定 `crossedDisplay == true`（已拖到不同螢幕）時，直接跳過 `localTracker.peek`（放手拋飛）與 `edgeTarget`（邊緣貼齊），直接穩穩放下，解決跨屏拖至 iPad 放手時被甩回主視窗的問題。
+  - `Packages/WandDoCore/Tests/WandDoCoreTests/GoldenFourTests.swift`：新增 `disabledByDefaultToAvoidFalseTriggers` 測試，其餘拂掌測試透過 `swipeRunner()` 明確啟用 `palmSwipeEnabled = true` 維持驗證覆蓋。
+- **已知 Issue 與後續方向**：
+  - **Issue — 單掌橫拂（PalmSwipe）**：在真實鏡頭下與正常舉手移動／跨屏操作意圖過於接近、效果不彰，暫停預設啟用；後續待基本抓拖穩定、並接回／強化 **Apple Pencil** 整合後再評估是否重啟或改以其他手勢觸發。
+- **驗證結果（實際執行過）**
+  - `WandDoCore`（`swift test`）：**372 tests in 57 suites 全數通過**（4.339s，0 failures）。
+  - `WandDoMac`（Debug）：`xcodebuild` **BUILD SUCCEEDED**（0 編譯錯誤，1 則系統 `appintentsmetadataprocessor` 警告），已覆蓋更新 `/Applications/WandDo.app`。
+  - `WandDoPad`（Debug-iphoneos，目標 `00008122-001221600A23801C`）：`xcodebuild` **BUILD SUCCEEDED**（0 編譯錯誤，1 則系統 `appintentsmetadataprocessor` 警告）。
+  - 實機安裝：`xcrun devicectl device install app` 成功安裝 `com.linchengen.wanddo.pad` 至實體 iPad（`吃藥一定ipad溫開水` / iPad Air 11-inch M3）。
+- **尚未驗證**：跨螢幕放手完全跳過拋飛／貼邊後之實機穩定度；Apple Pencil 整合方向待後續規劃。
+
+---
+
 ## [2026-12-13] 跨螢幕拖曳放手防彈回＋拂掌完成光球提示＋雙端安裝（建置與安裝完成，待實機驗收）
 
 - **變更與範圍**：

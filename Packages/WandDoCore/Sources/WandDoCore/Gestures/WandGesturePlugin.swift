@@ -122,12 +122,15 @@ public struct GestureInput: Sendable {
     public var isSuppressed: Bool
     /// 驅動的鏡頭換了就加一。兩個鏡頭的座標沒有互相校正，進行中的手勢要以新鏡頭重新對齊（視窗與尺寸才不會跳）。
     public var sourceEpoch: Int
+    /// 是否啟用單掌橫拂（目前因實機易誤觸先預設停用，待後續重構）。
+    public var palmSwipeEnabled: Bool
 
     public init(
         now: TimeInterval, primary: GestureHand? = nil, secondary: GestureHand? = nil, isUncertain: Bool = false,
         twoHandEnabled: Bool = false, penMode: Bool = false, aspectRatio: Double = 1, minimumConfidence: Float = 0.35,
         mode: HandUIMode = .normal, modalSince: TimeInterval = 0, modalTimeout: TimeInterval = 12, modalArmDelay: TimeInterval = 0.4,
-        externalGrab: Bool = false, quietUntil: TimeInterval = -.infinity, isSuppressed: Bool = false, sourceEpoch: Int = 0
+        externalGrab: Bool = false, quietUntil: TimeInterval = -.infinity, isSuppressed: Bool = false, sourceEpoch: Int = 0,
+        palmSwipeEnabled: Bool = true
     ) {
         self.now = now
         self.primary = primary
@@ -145,6 +148,7 @@ public struct GestureInput: Sendable {
         self.quietUntil = quietUntil
         self.isSuppressed = isSuppressed
         self.sourceEpoch = sourceEpoch
+        self.palmSwipeEnabled = palmSwipeEnabled
     }
 }
 

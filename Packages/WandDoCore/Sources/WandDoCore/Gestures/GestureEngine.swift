@@ -4,6 +4,8 @@ import Foundation
 public struct GestureEngineConfiguration: Sendable, Equatable {
     public var aimStyle: AimStyle = .sword
     public var twoHandEnabled = false
+    /// 單掌橫拂目前預設停用（實機體驗待後續重構，保留程式碼與測試追蹤）。
+    public var palmSwipeEnabled = false
     /// 鏡頭影像寬高比（寬 ÷ 高），用來補正 x 與 y 的尺度差。
     public var aspectRatio = 1.0
     /// 姿勢要連續維持多久才算穩定。
@@ -149,7 +151,8 @@ public struct GestureEngine: Sendable {
             twoHandEnabled: configuration.twoHandEnabled, penMode: configuration.aimStyle == .free,
             aspectRatio: configuration.aspectRatio, minimumConfidence: minimum,
             mode: mode, modalSince: modalSince, modalTimeout: timeout, modalArmDelay: configuration.modalArmDelay,
-            externalGrab: externalGrab, quietUntil: quietUntil, sourceEpoch: sourceEpoch)
+            externalGrab: externalGrab, quietUntil: quietUntil, sourceEpoch: sourceEpoch,
+            palmSwipeEnabled: configuration.palmSwipeEnabled)
 
         let produced = registry.update(input)
         let palm = registry.plugins.compactMap { $0 as? PalmSwipeGesture }.first

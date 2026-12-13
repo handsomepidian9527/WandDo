@@ -227,12 +227,14 @@ final class WandDoEngine {
             overlay.hoverEnded()
             return
         }
-        if flickOnRelease, let releasedAt, drag != nil,
+        let currentDisplay = QuartzGeometry.display(mostlyContaining: window.frame, in: displayMonitor.displays)?.id
+        let crossedDisplay = dragStartDisplay != nil && currentDisplay != dragStartDisplay
+        if !crossedDisplay, flickOnRelease, let releasedAt, drag != nil,
            let result = localTracker.peek(now: releasedAt, castTargets: castTargets(for: window)) {
             completeWithFlick(result, window: window)
             return
         }
-        if flickOnRelease, releasedAt != nil, drag != nil, let target = edgeTarget {
+        if !crossedDisplay, flickOnRelease, releasedAt != nil, drag != nil, let target = edgeTarget {
             completeEdgeDrop(target, window: window)
             return
         }
