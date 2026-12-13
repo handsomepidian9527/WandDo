@@ -122,6 +122,8 @@ public struct HandSelector: Sendable {
     public var stickyTimeout: TimeInterval = 1.0
     /// 已抓取或縮放中：主手與副手的角色固定，不因姿勢或信心變化互換。由呼叫端設定。
     public var rolesLocked = false
+    /// 跨鏡頭交接時的優先左右手：待機鏡頭收到時，不沿用相反手的舊黏著，優先鎖定同一隻手。
+    public var preferredChirality: Chirality?
 
     /// 追蹤消失多久之後就結束。比鎖定的遮蔽寬限（1.5 秒）稍長，手回來時才接得回原本的身分與角色。
     public var trackTimeout: TimeInterval = 1.6
@@ -149,6 +151,7 @@ public struct HandSelector: Sendable {
     private var stickyID: Int?
     private var stickySeen: TimeInterval = 0
     private var secondaryID: Int?
+    private var lastPair: TimeInterval = -.infinity
     private var challengerSince: TimeInterval?
     private static let maxVote = 5
 
@@ -160,6 +163,7 @@ public struct HandSelector: Sendable {
     public mutating func resetSticky() {
         stickyID = nil
         secondaryID = nil
+        lastPair = -.infinity
         challengerSince = nil
     }
 
@@ -179,8 +183,10 @@ public struct HandSelector: Sendable {
             for (t, track) in tracks.enumerated() {
                 let d = Self.distance(entry.hand.palmCenter, track.palm)
                 guard d <= maxJump else { continue }
-                if let seen = entry.hand.chirality, let known = track.chirality, seen != known, d > contradictionDistance { continue }
-                pairs.append((e, t, d))
+                let mismatch = entry.hand.chirality.map { track.chirality == $0.opposite } ?? false
+                if mismatch && d > contradictionDistance { continue }
+                // 兩手交錯時，避免距離僅差幾個像素就把角色互換。
+                pairs.append((e, t, d + (mismatch && mode == .twoHand ? contradictionDistance : 0)))
             }
         }
         pairs.sort { $0.distance < $1.distance }
@@ -201,7 +207,15 @@ public struct HandSelector: Sendable {
         let candidates = entries.indices.filter { entries[$0].exclusion == nil }
         for a in candidates {
             for b in candidates where b > a && entries[a].exclusion == nil && entries[b].exclusion == nil {
-                guard Self.distance(entries[a].hand.palmCenter, entries[b].hand.palmCenter) < overlapDistance else { continue }
+                let distance = Self.distance(entries[a].hand.palmCenter, entries[b].hand.palmCenter)
+                guard distance < overlapDistance else { continue }
+                // 兩條已分開追蹤的手短暫靠近，保留角色。幾乎同一個點仍視為重複偵測。
+                if mode == .twoHand, distance >= overlapDistance / 3,
+                   now - lastPair <= TwoHandResize.occlusionGrace,
+                   let i = entries[a].track, let j = entries[b].track,
+                   [stickyID, secondaryID].contains(tracks[i].id), [stickyID, secondaryID].contains(tracks[j].id) {
+                    continue
+                }
                 let loser = entries[a].hand.confidence >= entries[b].hand.confidence ? b : a
                 entries[loser].exclusion = .overlapping
             }
@@ -260,7 +274,11 @@ public struct HandSelector: Sendable {
 
         case .autoSingle:
             var chosen: (index: Int, id: Int, hand: HandObservation)?
-            if let s = stickyID, now - stickySeen <= stickyTimeout {
+            if let pref = preferredChirality, !rolesLocked {
+                // 跨鏡頭交接：優先接同一隻手，並避免把相反的手當成接手對象。
+                chosen = live.filter { $0.hand.chirality == pref }.max { $0.hand.confidence < $1.hand.confidence }
+                    ?? live.filter { $0.hand.chirality == nil }.max { $0.hand.confidence < $1.hand.confidence }
+            } else if let s = stickyID, now - stickySeen <= stickyTimeout {
                 // 黏著的手還在就用它；不在就等，不要換成另一隻手。
                 chosen = live.first { $0.id == s }
             } else {
@@ -283,6 +301,7 @@ public struct HandSelector: Sendable {
             // 副手：優先沿用上次的副手，否則信心度最高的另一隻。
             let secondaryEntry = others.first { $0.id == secondaryID } ?? others.first
             secondaryID = secondaryEntry?.id ?? secondaryID
+            if primaryEntry != nil, secondaryEntry != nil { lastPair = now }
             if let p = primaryEntry { roles[p.index] = .primary }
             if let s = secondaryEntry { roles[s.index] = .secondary }
             for l in live where roles[l.index] == nil { modeExclusion[l.index] = .extra }
@@ -307,8 +326,24 @@ public struct HandSelector: Sendable {
         let current = hands.first { $0.id == stickyID }
         let stickyAlive = stickyID != nil && tracks.contains { $0.id == stickyID }
 
+        // 跨鏡頭交接（待機鏡頭）：優先把主手對齊到另一顆鏡頭正在抓取的那隻手，避免接錯手。
+        if let pref = preferredChirality, !rolesLocked {
+            challengerSince = nil
+            if let matched = hands.first(where: { $0.hand.chirality == pref }) {
+                if matched.id != stickyID {
+                    if matched.id == secondaryID { secondaryID = stickyID }
+                    stickyID = matched.id
+                }
+                stickySeen = now
+                return matched
+            }
+            if current?.hand.chirality == pref.opposite {
+                return nil
+            }
+        }
+
         // 已抓取或縮放中：角色固定。主手暫時看不到就回報沒有主手（不拿副手頂替，視窗才不會跳到另一隻手）。
-        if rolesLocked, stickyID != nil {
+        if rolesLocked || (current == nil && now - lastPair <= TwoHandResize.occlusionGrace), stickyID != nil {
             challengerSince = nil
             if let current {
                 stickySeen = now

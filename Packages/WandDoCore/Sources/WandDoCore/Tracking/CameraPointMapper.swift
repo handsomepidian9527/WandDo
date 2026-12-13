@@ -3,6 +3,34 @@ import Foundation
 
 /// 前置鏡頭看到的手 → Mac 螢幕座標。
 public enum CameraPointMapper {
+    /// 兩個未校正的鏡頭只能在全域座標接力。拖曳保留偏移，瞄準則逐步回到絕對位置。
+    public struct Handoff: Sendable {
+        private let offset: CGPoint
+        private let start: TimeInterval
+
+        public init(pointer: CGPoint, mapped: CGPoint, now: TimeInterval) {
+            offset = CGPoint(x: pointer.x - mapped.x, y: pointer.y - mapped.y)
+            start = now
+        }
+
+        public func position(_ mapped: CGPoint, dragging: Bool, now: TimeInterval) -> CGPoint {
+            let weight = dragging ? 1 : max(0, 1 - (now - start) / 0.20)
+            return CGPoint(x: mapped.x + offset.x * weight, y: mapped.y + offset.y * weight)
+        }
+    }
+
+    /// iPad 對應實際串流的顯示器。Mac 單獨使用時保留原有的「所有螢幕」選項。
+    public static func trackingBounds(source: CameraSource?, displays: [DisplayInfo], streamedID: DisplayID?,
+                                      macPreference: DisplayID?, padActive: Bool) -> CGRect {
+        let stream = displays.first { $0.id == streamedID }
+        if source == .pad, let stream { return stream.bounds }
+        if let preferred = displays.first(where: { $0.id == macPreference }) { return preferred.bounds }
+        if padActive, let stream {
+            let local = displays.filter { $0.id != stream.id }
+            return (local.first(where: \.isPrimary) ?? local.first ?? stream).bounds
+        }
+        return QuartzGeometry.unionBounds(of: displays) ?? .zero
+    }
 
     /// 預設的有效區域（鏡射、由上而下的正規化座標）。
     /// 手很少會舉到畫面邊緣，所以只取中間一塊對應到整個螢幕，才碰得到螢幕四個角落。
@@ -29,10 +57,11 @@ public enum CameraPointMapper {
     }
 
     /// 使用者視角空間 → 螢幕正規化座標：把 `region` 拉伸到整個螢幕，並夾緊在 0...1。
-    public static func screenPoint(userView point: CGPoint, region: CGRect) -> CGPoint {
+    public static func screenPoint(userView point: CGPoint, region: CGRect, allowHorizontalOverflow: Bool = false) -> CGPoint {
         guard region.width > 0, region.height > 0 else { return CGPoint(x: clamp(point.x), y: clamp(point.y)) }
+        let x = (point.x - region.minX) / region.width
         return CGPoint(
-            x: clamp((point.x - region.minX) / region.width),
+            x: allowHorizontalOverflow ? x : clamp(x),
             y: clamp((point.y - region.minY) / region.height)
         )
     }

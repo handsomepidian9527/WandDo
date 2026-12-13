@@ -14,6 +14,8 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
         public var grabDwell: TimeInterval = 0.1
         /// 縮放中一隻手不能用，最多維持多久。
         public var handGrace: TimeInterval = 0.6
+        /// 起手前，兩手短暫不符合條件（姿勢閃一下、距離略小於門檻、被遮一下）多久之內，仍保留已累積的抓握時間。
+        public var startGrace: TimeInterval = 0.2
         /// 結束縮放之後，這段時間內不會再開始。
         public var cooldown: TimeInterval = 0.4
         public var maximizeScale = 1.8
@@ -32,9 +34,11 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
     private var expanding = false
     private var startDistance = 0.0
     private var lastScale = 1.0
+    private var filter = TwoHandResize.DistanceFilter()
     private var holdSince: TimeInterval?
     private var needsRebase = false
     private var bothGrabSince: TimeInterval?
+    private var breakSince: TimeInterval?
     private var lastEnd: TimeInterval = -.infinity
     private var palmDistances: [(time: TimeInterval, distance: Double)] = []
     private var lastScatter: TimeInterval = -.infinity
@@ -52,13 +56,17 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
         holdSince = nil
         needsRebase = false
         bothGrabSince = nil
+        breakSince = nil
         palmDistances.removeAll()
         currentHint = nil
     }
 
-    private mutating func end(now: TimeInterval) -> GestureOutput {
+    private mutating func end(now: TimeInterval, released: Bool = false) -> GestureOutput {
         let scale = lastScale
-        let commit: WindowAction? = scale >= configuration.maximizeScale ? .maximize : (scale <= configuration.minimizeScale ? .minimize : nil)
+        let commit: WindowAction?
+        if released && scale >= configuration.maximizeScale { commit = .maximize }
+        else if released && scale <= configuration.minimizeScale { commit = .minimize }
+        else { commit = nil }
         expanding = false
         holdSince = nil
         needsRebase = false
@@ -72,6 +80,8 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
         let now = input.now
         if input.sourceEpoch != lastEpoch {
             lastEpoch = input.sourceEpoch
+            bothGrabSince = nil
+            palmDistances.removeAll()
             if expanding { needsRebase = true }
         }
         guard input.twoHandEnabled, input.mode == .normal, !input.externalGrab, !input.isSuppressed else {
@@ -87,28 +97,35 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
         TwoHandResize.distance(a.palm, b.palm, aspectRatio: aspect)
     }
 
-    private mutating func holdOrEnd(now: TimeInterval) -> GestureOutput {
+    private mutating func hold(now: TimeInterval) -> GestureOutput {
         needsRebase = true
         if holdSince == nil { holdSince = now }
-        if let since = holdSince, now - since > configuration.handGrace { return end(now: now) }
         currentHint = "另一隻手暫時看不清楚・尺寸維持"
         return GestureOutput(engaged: true)
     }
 
     private mutating func updateExpanding(_ input: GestureInput) -> GestureOutput {
         let now = input.now
+        if let since = holdSince, now - since > configuration.handGrace { return end(now: now) }
         guard let p = input.primary, let s = input.secondary, p.keyJointsClear, s.keyJointsClear else {
-            return holdOrEnd(now: now)
+            return hold(now: now)
+        }
+        // 只有確認放開才提交最大／最小化。遮擋時的 unknown、other 或過近距離都不能改尺寸。
+        if p.stablePosture == .openPalm || s.stablePosture == .openPalm {
+            return end(now: now, released: true)
+        }
+        let d = distance(p, s, aspect: input.aspectRatio)
+        guard p.isGrabbingNow, s.isGrabbingNow, d.isFinite, d >= TwoHandResize.minimumStartDistance else {
+            return hold(now: now)
         }
         holdSince = nil
-        guard p.isGrabbing, s.isGrabbing else { return end(now: now) }
-        let d = distance(p, s, aspect: input.aspectRatio)
         if needsRebase {
-            // 手剛回來：以「目前距離 ↔ 目前倍率」重新對齊，尺寸不會跳。
             needsRebase = false
-            if d >= TwoHandResize.minimumStartDistance { startDistance = d / max(lastScale, 1e-3) }
+            startDistance = d / lastScale
+            filter.reset(to: d, now: now)
         }
-        let scale = min(max(d / startDistance, TwoHandResize.minimumScale), TwoHandResize.maximumScale)
+        let smoothed = filter.feed(d, now: now)
+        let scale = min(max(smoothed / startDistance, TwoHandResize.minimumScale), TwoHandResize.maximumScale)
         lastScale = scale
         var text = "縮放中 \(Int((scale * 100).rounded()))%・放開任一手結束"
         if scale >= configuration.maximizeScale { text = "放開將最大化" }
@@ -119,17 +136,25 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
 
     private mutating func updateIdle(_ input: GestureInput) -> GestureOutput {
         let now = input.now
-        guard let p = input.primary, let s = input.secondary else {
-            bothGrabSince = nil
+        guard let p = input.primary, let s = input.secondary, p.keyJointsClear, s.keyJointsClear else {
             palmDistances.removeAll()
-            currentHint = input.isUncertain && input.twoHandEnabled ? "手暫時看不清楚" : nil
-            return .idle
-        }
-        guard s.keyJointsClear, p.keyJointsClear else {
+            if bothGrabSince != nil {
+                if holdSince == nil { holdSince = now }
+                if let since = holdSince, now - since <= configuration.handGrace {
+                    currentHint = "雙手暫時看不清楚"
+                    return .idle
+                }
+            }
+            holdSince = nil
             bothGrabSince = nil
-            currentHint = "另一隻手暫時看不清楚"
+            currentHint = input.isUncertain || input.secondary != nil ? "手暫時看不清楚" : nil
             return .idle
         }
+        if let since = holdSince, let began = bothGrabSince {
+            // 遮擋期間不累計抓握時間，避免重新出現就誤觸。
+            bothGrabSince = now - since <= configuration.handGrace ? began + (now - since) : nil
+        }
+        holdSince = nil
         let d = distance(p, s, aspect: input.aspectRatio)
         currentHint = "雙手就緒・兩手都握拳或捏合，拉開或合攏"
 
@@ -149,18 +174,23 @@ public struct TwoHandExpandGesture: WandGesturePlugin {
         }
         palmDistances.removeAll()
 
-        guard p.isGrabbing, s.isGrabbing else {
-            bothGrabSince = nil
+        let grabbing = p.isGrabbing && s.isGrabbing
+        let farEnough = d.isFinite && d >= TwoHandResize.minimumStartDistance
+        if grabbing && !farEnough { currentHint = "兩手太近・拉開一點再握" }
+        guard grabbing, farEnough else {
+            // 單幀的姿勢閃動或距離波動不要清掉已累積的抓握時間，超過 startGrace 才重來。
+            if bothGrabSince != nil {
+                if breakSince == nil { breakSince = now }
+                if let since = breakSince, now - since > configuration.startGrace { bothGrabSince = nil; breakSince = nil }
+            }
             return .idle
         }
+        breakSince = nil
         if bothGrabSince == nil { bothGrabSince = now }
         guard let since = bothGrabSince, now - since >= configuration.grabDwell, now - lastEnd >= configuration.cooldown else { return .idle }
-        guard d >= TwoHandResize.minimumStartDistance else {
-            currentHint = "兩手太近・拉開一點再握"
-            return .idle
-        }
         expanding = true
         startDistance = d
+        filter.reset(to: d, now: now)
         lastScale = 1
         holdSince = nil
         needsRebase = false

@@ -121,13 +121,13 @@ final class FaceGuardController {
 
     // MARK: 檢查結果
 
-    func handle(_ result: FaceCheckResult, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func handle(_ result: FaceCheckResult, padFace: FaceSummary?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         lastFaces = result.faces
         if isEnrolling {
             updateEnrollment(result)
             return
         }
-        guardLogic.ingest(faces: result.faces, now: now)
+        guardLogic.ingest(faces: result.faces, now: now, padFace: padFace)
         publish()
     }
 

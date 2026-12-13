@@ -124,8 +124,14 @@ public struct GestureEngine: Sendable {
         }
         let secondary = configuration.twoHandEnabled ? selection.secondary.flatMap { $0.confidence >= minimum ? $0 : nil } : nil
 
-        let pStable = primaryPosture.feed(primary?.posture, now: now, debounce: configuration.postureDebounce)
-        let sStable = secondaryPosture.feed(secondary?.posture, now: now, debounce: configuration.postureDebounce)
+        // 縮放期間，看不清關節的姿勢不能累計成「張開手」，否則恢復追蹤時會立刻誤放。
+        func posture(_ hand: HandObservation?) -> HandPosture? {
+            guard let hand else { return nil }
+            if isExpanding && !hand.keyJointsClear(minimum: minimum) { return nil }
+            return hand.posture
+        }
+        let pStable = primaryPosture.feed(posture(primary), now: now, debounce: configuration.postureDebounce)
+        let sStable = secondaryPosture.feed(posture(secondary), now: now, debounce: configuration.postureDebounce)
         primaryStablePosture = primary == nil ? nil : pStable
         secondaryStablePosture = secondary == nil ? nil : sStable
 

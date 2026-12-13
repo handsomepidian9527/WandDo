@@ -16,7 +16,7 @@ public enum ControlMessage: Sendable, Equatable {
     case requestKeyframe
     /// Mac → Pad：視窗鎖定狀態（鎖定、解鎖、鎖定失敗的原因）。
     case lockState(LockState)
-    /// Pad → Mac：iPad 前鏡頭協作追蹤的手部關鍵點摘要（左右手、位置、姿勢、信心度）。**不含影像**。
+    /// Pad → Mac：iPad 前鏡頭協作追蹤的手部、面向與影像比例摘要。**不含影像**。
     case remoteHandObservation(RemoteHandObservation)
 }
 

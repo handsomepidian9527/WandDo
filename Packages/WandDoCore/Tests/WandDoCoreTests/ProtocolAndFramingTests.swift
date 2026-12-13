@@ -40,6 +40,8 @@ struct ControlMessageTests {
             HandObservation(chirality: nil, posture: .threeFingers, pointTip: CGPoint(x: 0.7, y: 0.3), pinchPoint: CGPoint(x: 0.7, y: 0.32),
                             palmCenter: CGPoint(x: 0.7, y: 0.5), confidence: 0.6),
         ])),
+        .remoteHandObservation(.init(hands: [], face: FaceSummary(count: 1, area: 0.08, yawDegrees: -12), aspectRatio: 0.75)),
+        .remoteHandObservation(.init(hands: [hand(.pinch)], face: FaceSummary(count: 0, area: 0), aspectRatio: 4.0 / 3)),
         .remoteHandObservation(.empty),
     ]
 

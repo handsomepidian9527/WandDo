@@ -34,7 +34,7 @@ final class PadSettings {
         didSet { defaults.set(grabMode.rawValue, forKey: Keys.grabMode) }
     }
 
-    /// iPad 前鏡頭協作追蹤：用 iPad 前鏡頭在本機偵測手，只把關鍵點摘要傳給 Mac（不傳影像）。預設關閉。
+    /// iPad 前鏡頭協作追蹤：用 iPad 前鏡頭在本機偵測手與面向，只把摘要傳給 Mac（不傳影像）。預設關閉。
     var cameraAssist: Bool {
         didSet { defaults.set(cameraAssist, forKey: Keys.cameraAssist) }
     }

@@ -336,6 +336,10 @@ final class WandDoEngine {
     /// 手被遮蔽後重新出現、或追蹤點改變時使用，避免視窗瞬間跳走。
     func reanchorDrag(at pointer: CGPoint) {
         guard drag != nil, let current = grabbed, pointer.isFinite else { return }
+        localTracker.begin()
+        edgeTarget = nil
+        flickHint = nil
+        flickArmedAt = ProcessInfo.processInfo.systemUptime + Self.flickArmDelay
         drag = WindowDragSession(windowFrame: current.frame, grabPoint: pointer)
         lastOrigin = current.frame.origin
         pendingOrigin = nil
@@ -360,7 +364,7 @@ final class WandDoEngine {
     /// 不會鎖定視窗，也不會通知 iPad「已鎖定」：縮放只是一次連續的雙手動作。
     /// - Returns: 目標視窗；沒有可縮放的視窗時是 nil。
     @discardableResult
-    func beginExpand(near point: CGPoint?) -> WindowInfo? {
+    func beginExpand(near point: CGPoint?, displayID: DisplayID? = nil) -> WindowInfo? {
         guard Permissions.isAccessibilityGranted else {
             Permissions.promptAccessibility()
             emit("需要「輔助使用」權限才能縮放視窗")
@@ -369,9 +373,12 @@ final class WandDoEngine {
         // 先前的抓取剛被放開（雙手接手）：記得它的視窗。
         let hadGrab = grabbed != nil
         scanner.invalidate()
-        let windows = scanner.windows(maxAge: 0)
+        // 換螢幕後，舊的瞄準紀錄和最上層視窗都可能仍在另一塊螢幕：先找指定螢幕上的視窗，找不到就退回全部視窗。
+        let all = scanner.windows(maxAge: 0)
+        let onDisplay = all.filter { displayID == nil || $0.displayID == displayID }
+        let windows = onDisplay.isEmpty ? all : onDisplay
         guard let target = currentTarget.flatMap({ t in windows.first { $0.id == t.id } })
-            ?? point.flatMap({ scanner.topWindow(at: $0) })
+            ?? point.flatMap({ p in windows.first { $0.frame.contains(p) } })
             ?? windows.first
         else {
             emit("沒有可縮放的視窗")

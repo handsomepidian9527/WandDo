@@ -105,17 +105,42 @@ struct TwoHandIdentityTests {
         #expect(s.report.seen == 2 && s.report.usable == 1)
         #expect(s.report.hands.contains { $0.exclusion == .singleHandMode })
     }
+
+    @Test func preferredChiralityPreventsWrongHandHandoff() {
+        // 待機鏡頭先前黏著左手；另一顆鏡頭正在用右手抓視窗並準備交接回來。
+        for mode in [HandMode.autoSingle, .twoHand] {
+            var s = HandSelector(mode: mode)
+            #expect(s.select([at(.point, leftSpot, .left)], now: 0).primary?.chirality == .left)
+
+            s.rolesLocked = false
+            s.preferredChirality = .right
+            // 只看得到左手時，不可把左手當成主手接手。
+            #expect(s.select([at(.point, leftSpot, .left)], now: 0.1).primary == nil)
+            // 右手一進入視野，立刻鎖定右手而不是原本黏著的左手。
+            let handedOff = s.select([at(.point, leftSpot, .left), at(.pinch, rightSpot, .right, confidence: 0.7)], now: 0.2)
+            #expect(handedOff.primary?.chirality == .right)
+        }
+    }
 }
 
 @Suite("雙手追蹤：忽略區")
 struct TwoHandIgnoreZoneTests {
-    private let region = ActiveTrackingRegion.default   // 下方 25%
+    private let region = ActiveTrackingRegion.default
+
+    @Test func restingHandsCannotWakeTrackingButRaisedHandsHaveMargin() {
+        var selector = HandSelector(mode: .twoHand)
+        for (i, y) in [0.75, 0.65, 0.55, 0.55, 0.52, 0.57, 0.59].enumerated() {
+            let h = palmHand(.fist, at: CGPoint(x: 0.5, y: y))
+            let result = selector.select([h], region: region, now: Double(i) * 0.05)
+            #expect(result.count == ((4...5).contains(i) ? 1 : 0))
+        }
+    }
 
     @Test func aNewHandReachingIntoTheKeyboardAreaIsExcludedWithAReason() {
         var s = HandSelector(mode: .twoHand)
         let typing = HandObservation(chirality: .left, posture: .other, pointTip: CGPoint(x: 0.3, y: 0.85),
                                      pinchPoint: CGPoint(x: 0.3, y: 0.85), palmCenter: CGPoint(x: 0.3, y: 0.7), confidence: 0.9)
-        let r = s.select([at(.point, rightSpot, .right), typing], region: region, now: 0)
+        let r = s.select([palmHand(.point, at: rightSpot), typing], region: region, now: 0)
         #expect(r.count == 1)                                              // 打字的手仍然擋掉
         #expect(s.report.seen == 2 && s.report.usable == 1)
         #expect(s.report.hands.contains { $0.exclusion == .ignoreZone(.bottom) })
@@ -123,17 +148,16 @@ struct TwoHandIgnoreZoneTests {
 
     @Test func aTrackedHandIsNotDroppedWhenOnlyItsFingertipDipsIntoTheZone() {
         var s = HandSelector(mode: .twoHand)
-        let up = HandObservation(chirality: .left, posture: .pinch, pointTip: CGPoint(x: 0.35, y: 0.6),
-                                 pinchPoint: CGPoint(x: 0.35, y: 0.6), palmCenter: CGPoint(x: 0.35, y: 0.7), confidence: 0.9)
-        _ = s.select([at(.pinch, rightSpot, .right), up], region: region, now: 0)
+        let up = palmHand(.pinch, at: CGPoint(x: 0.35, y: 0.51), chirality: .left)
+        _ = s.select([palmHand(.pinch, at: rightSpot), up], region: region, now: 0)
         var dipped = up
         dipped.pointTip.y = 0.8                                            // 指尖碰到下方邊界
         dipped.pinchPoint.y = 0.78
-        dipped.palmCenter.y = 0.76                                         // 手掌略過邊界，但在遲滯範圍內
-        #expect(s.select([at(.pinch, rightSpot, .right), dipped], region: region, now: 0.03).count == 2)
+        dipped.palmCenter.y = 0.56                                         // 手掌略過邊界，但在遲滯範圍內
+        #expect(s.select([palmHand(.pinch, at: rightSpot), dipped], region: region, now: 0.03).count == 2)
         var down = dipped
         down.palmCenter.y = 0.85                                           // 手掌明顯進入鍵盤區：才放掉
-        #expect(s.select([at(.pinch, rightSpot, .right), down], region: region, now: 0.06).count == 1)
+        #expect(s.select([palmHand(.pinch, at: rightSpot), down], region: region, now: 0.06).count == 1)
     }
 }
 

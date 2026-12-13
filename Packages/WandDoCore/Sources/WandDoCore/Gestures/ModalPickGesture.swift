@@ -10,6 +10,7 @@ public struct ModalPickGesture: WandGesturePlugin {
     public let id = "modalPick"
     public let priority = 90
     public var detector = SwipeDetector()
+    private var lastEpoch = 0
 
     private var armed = false
     private var previousGrabbing = false
@@ -25,6 +26,7 @@ public struct ModalPickGesture: WandGesturePlugin {
     }
 
     public mutating func update(_ input: GestureInput) -> GestureOutput {
+        if lastEpoch != input.sourceEpoch { reset(); lastEpoch = input.sourceEpoch }
         guard input.mode != .normal else {
             if wasModal { reset() }
             return .idle

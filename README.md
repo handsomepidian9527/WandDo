@@ -28,7 +28,7 @@ Trackpad gestures are great: drag, flick, spread your fingers, swipe between des
 2. **Apple Pencil Pro, mixed in**: Squeeze the Pencil in mid-air to grab a window with real haptic feedback, alongside the bare-hand path. Your iPad runs WandDo as a low-latency **60 fps extended Mac display** (`ScreenCaptureKit` + `VideoToolbox` H.264).
 3. **Plugin gestures, built for pull requests**: every gesture is one Swift file implementing `WandGesturePlugin` in the pure-logic `WandDoCore` package, with fake-time unit tests. The built-in "Golden Four" are written exactly that way. See [CONTRIBUTING.md](CONTRIBUTING.md).
 4. **Local face guard**: gestures pause when nobody is in front of the camera, when more than one person is, or when you look far away. Optionally accept only *your* face. Everything is offline; no photo is ever stored. It reduces accidental use by bystanders — it is **not** a security lock (details below).
-5. **Two cameras for the blind spots**: if your Mac sits at an angle, the iPad's front camera can lend a second view. Only lightweight hand keypoints travel over the network — never video.
+5. **Two cameras for the blind spots**: if your Mac sits at an angle, the iPad's front camera can lend a second view. Vision estimates which screen you face. The iPad sends hand data, face count, relative face area, yaw and frame aspect ratio to the Mac. Camera images stay on the device.
 
 ![Magic Orb & Window Highlight](docs/references/wanddo_02_magic_orb.jpg)
 
@@ -47,7 +47,7 @@ A few details that matter:
 - **The grab is sticky.** Once a window is grabbed, covering your hand or leaving the camera frame for up to 1.5 seconds never drops it.
 - **Native full-screen windows just work.** WandDo exits full screen first, waits for the animation, then moves the window.
 - **Right hand, left hand, or both.** Handedness filtering is strict, so two hands can never fight over one orb.
-- **Keyboard-proof.** A configurable ignore zone (the bottom 25% of the camera image by default) is skipped entirely — your typing hands don't count.
+- **Keyboard-proof.** A configurable ignore zone (the bottom 46% of the camera image by default) is skipped entirely — your typing hands don't count.
 - **Holding a Pencil?** Switch to *Free Pointing / Pen* mode. A hand gripping a pen looks like a pinch or fist, so bare-hand grabbing is disabled there and the Pencil's Squeeze does the grabbing.
 - **Face guard (local, optional strictness).** Basic protection is on by default: no face, two or more faces, or a head turned beyond ~±45° pauses gestures and tells you why. The advanced "only me" mode compares up to three enrolled angles using Vision's `VNFeaturePrintObservation`, stored **only in the macOS Keychain** (never a photo, never UserDefaults or a file), with a one-click "erase my face data" button. Honest limits: a feature print is a generic image-similarity vector, not face identification — it can't stop a photo and may accept a look-alike. Treat it as accident prevention, not security.
 
@@ -55,7 +55,7 @@ A few details that matter:
 
 - **Two Built-In Skins**: Switch live between **Arcane Dark** (cool cyan-violet glassmorphism) and **Starlight Fantasy** (warm gold-violet with subtle rotating starlight rings) — synced across Mac & iPad, with full **Reduce Motion** support.
 
-- **Privacy-First & 100% Local**: Camera tracking and screen streaming stay on your Mac and local network. Zero cloud servers, zero analytics, zero private Apple SPIs. Cameras are only on when you turn them on.
+- **Privacy-First & 100% Local**: Camera tracking and screen streaming stay on your Mac and local network. Zero cloud servers, zero analytics. Public Apple APIs only, with one optional exception: the built-in iPad virtual display (off by default) uses the private `CGVirtualDisplay` classes through the Objective-C runtime in a single file; if macOS removes them it just reports an error. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Cameras are only on when you turn them on.
 
 ![WandDo Gesture Flow](docs/references/wanddo_03_gestures.jpg)
 
@@ -96,7 +96,7 @@ cd WandDo
 
    - Tap your Mac in `WandDoPad` and approve it once on your Mac. You're ready to wave.
 
-4. **Optional — add the iPad's camera**: open the iPad HUD and turn on *iPad Front Camera Assist* (off by default).
+4. **Optional — add the iPad's camera**: turn on the front camera in the upper-right corner of the WandDoPad stream (off by default). Check the Mac console for incoming data.
 
 *(Tip: run `cd Packages/WandDoCore && swift test` to execute the cross-platform unit test suite.)*
 

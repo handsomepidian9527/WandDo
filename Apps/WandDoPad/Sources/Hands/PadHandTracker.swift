@@ -5,11 +5,11 @@ import UIKit
 import Vision
 import WandDoCore
 
-/// iPad 前鏡頭協作追蹤：在 iPad 本機用 Vision 偵測手，只把輕量的關鍵點摘要傳給 Mac。
+/// iPad 前鏡頭協作追蹤：在 iPad 本機用 Vision 偵測手與面向，只把摘要傳給 Mac。
 ///
-/// - **不傳影像**：送出的 `remoteHandObservation` 只有左右手、位置、姿勢與信心度，每幀約數百 bytes。
+/// - **不傳影像**：送出的 `remoteHandObservation` 只有手部、面向與影像比例摘要，每幀約數百 bytes。
 /// - 預設關閉，由使用者在 HUD 打開。只有「已連線到 Mac、App 在前景」時才會啟動鏡頭，其餘時間鏡頭一律關閉。
-/// - 座標與 Mac 鏡頭使用同一個「使用者視角空間」，Mac 端把兩個鏡頭的資料融合，挑信心度較高的一端驅動光球。
+/// - 座標與 Mac 鏡頭使用同一個「使用者視角空間」，Mac 端把兩個鏡頭的資料融合，依面向與手部狀態選擇一端驅動光球。
 @MainActor
 @Observable
 final class PadHandTracker {
@@ -44,11 +44,12 @@ final class PadHandTracker {
 
     private(set) var status: Status = .off
 
-    /// 送出一幀手部摘要（由 `PadSession` 轉成 Control 訊息）。
+    /// 送出一幀手部與面向摘要（由 `PadSession` 轉成 Control 訊息）。
     @ObservationIgnored var send: ((HandFrame) -> Void)?
 
     @ObservationIgnored private let pipeline = PadCameraPipeline()
     @ObservationIgnored private var lastSentHadHands = false
+    @ObservationIgnored private var lastSent = -TimeInterval.infinity
 
     init() {
         pipeline.onResult = { [weak self] result in
@@ -69,6 +70,7 @@ final class PadHandTracker {
             status = .starting
             Task {
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
+                guard status == .starting else { return }
                 if granted { run() } else { status = .denied }
             }
         default:
@@ -81,7 +83,8 @@ final class PadHandTracker {
         guard status != .off else { return }
         pipeline.stop()
         status = .off
-        if lastSentHadHands { send?(.empty) }   // 讓 Mac 立刻知道這一端沒有手了
+        send?(.empty)   // 清除 Mac 暫存的面向，即使之前沒看到手
+        lastSent = -.infinity
         lastSentHadHands = false
     }
 
@@ -102,8 +105,10 @@ final class PadHandTracker {
         case .frame(let frame):
             let next: Status = frame.hands.isEmpty ? .searching : .tracking
             if status != next { status = next }
-            // 沒有手的時候不必每幀都送；只在「有手 → 沒有手」時送一次空的。
-            if !frame.hands.isEmpty || lastSentHadHands {
+            // 沒有手也定期送出面向，讓 Mac 能區分「手被遮住」和「前鏡頭已停止」。
+            let now = ProcessInfo.processInfo.systemUptime
+            if !frame.hands.isEmpty || lastSentHadHands || now - lastSent >= 0.12 {
+                lastSent = now
                 send?(frame)
             }
             lastSentHadHands = !frame.hands.isEmpty
@@ -135,6 +140,9 @@ final class PadCameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var previousPostures: [String: HandPosture] = [:]
     private var frameCounter = 0
+    private let faceRequest = VNDetectFaceRectanglesRequest()
+    private var lastFaceCheck: TimeInterval = -.infinity
+    private var face: FaceSummary?
 
     func start() {
         queue.async { [self] in
@@ -177,6 +185,8 @@ final class PadCameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDel
 
                 lock.withLock { running = true }
                 previousPostures.removeAll()
+                lastFaceCheck = -.infinity
+                face = nil
                 session.startRunning()
                 onResult?(.started)
             } catch {
@@ -229,6 +239,14 @@ final class PadCameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             postures[key] = hand.posture
         }
         previousPostures = postures
-        onResult?(.frame(HandFrame(hands: hands)))
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastFaceCheck >= 0.2 {
+            lastFaceCheck = now
+            do {
+                try handler.perform([faceRequest])
+                face = VisionHandAdapter.faceSummary(faceRequest.results ?? [])
+            } catch { face = nil }
+        }
+        onResult?(.frame(HandFrame(hands: hands, face: face, aspectRatio: configuration.aspectRatio)))
     }
 }

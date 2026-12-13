@@ -144,6 +144,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private let faceChecker = FaceChecker()
     private var lastFaceCheck: TimeInterval = -.infinity
     private var faceBoxes: [CGRect] = []
+    private var lastFaceBoxesTime: TimeInterval = -.infinity
+    private var faceSummary: FaceSummary?
 
     // 只在 queue 上存取：每隻手上一幀的姿勢，用來對捏合做遲滯。
     private var previousPostures: [String: HandPosture] = [:]
@@ -180,6 +182,8 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
                 lock.withLock { running = true }
                 previousPostures.removeAll()
                 faceBoxes = []
+                lastFaceBoxesTime = -.infinity
+                faceSummary = nil
                 lastFaceCheck = -.infinity
                 session.startRunning()
                 onResult?(.started)
@@ -243,13 +247,20 @@ final class CameraPipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if now - lastFaceCheck >= (capture ? 0.3 : settings.interval) {
             lastFaceCheck = now
             if let result = faceChecker.check(pixelBuffer: pixelBuffer, settings: settings, captureEnrollment: capture) {
-                faceBoxes = result.faceBoxes
+                if !result.faceBoxes.isEmpty {
+                    faceBoxes = result.faceBoxes
+                    lastFaceBoxesTime = now
+                } else if now - lastFaceBoxesTime > 1.5 {
+                    faceBoxes = []
+                }
+                faceSummary = result.summary
                 if result.enrollmentSample != nil { lock.withLock { enrollmentRequested = false } }
                 onResult?(.faces(result))
             } else {
-                faceBoxes = []
+                if now - lastFaceBoxesTime > 1.5 { faceBoxes = [] }
+                faceSummary = nil
             }
         }
-        onResult?(.frame(HandFrame(hands: hands), faceBoxes))
+        onResult?(.frame(HandFrame(hands: hands, face: faceSummary, aspectRatio: configuration.aspectRatio), faceBoxes))
     }
 }

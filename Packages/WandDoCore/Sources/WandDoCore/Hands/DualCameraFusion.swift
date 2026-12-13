@@ -6,7 +6,8 @@ public enum CameraSource: String, Codable, Sendable, Equatable {
     case pad
 }
 
-/// Mac 鏡頭與 iPad 鏡頭的融合：任何時候只有一端負責驅動光球，挑信心度較高（或沒有被遮蔽）的那一端，
+/// Mac 鏡頭與 iPad 鏡頭的融合：任何時候只有一端負責驅動光球。看到較多手的鏡頭優先，只有一端看得到手就由它接手，
+/// 兩端條件相當時才看臉的面向，再不然比較手部品質，
 /// 並用防抖門檻避免兩端來回跳動，切換時用短暫的位置混合讓光球平滑接管。
 public struct DualCameraFusion: Sendable {
     public struct Configuration: Sendable, Equatable {
@@ -31,8 +32,12 @@ public struct DualCameraFusion: Sendable {
     public struct Reading: Sendable, Equatable {
         public var selection: HandSelection
         public var time: TimeInterval
+        public var face: FaceSummary?
+        public var aspectRatio: Double?
 
-        public init(selection: HandSelection, time: TimeInterval) {
+        public init(selection: HandSelection, time: TimeInterval, face: FaceSummary? = nil, aspectRatio: Double? = nil) {
+            self.face = face
+            self.aspectRatio = aspectRatio
             self.selection = selection
             self.time = time
         }
@@ -47,9 +52,62 @@ public struct DualCameraFusion: Sendable {
     public var configuration: Configuration
     public private(set) var activeSource: CameraSource?
 
+    /// 只接受有共同垂直區段的左右鄰屏。映射區與光球共用同一組 reach。
+    public struct HorizontalPair: Sendable, Equatable {
+        let mac: CGRect
+        let pad: CGRect
+        let region: CGRect
+        let minimum: Float
+
+        public init?(mac: CGRect, pad: CGRect, region: CGRect, minimum: Float) {
+            guard !mac.isEmpty, !pad.isEmpty, !region.isEmpty,
+                  mac.maxX == pad.minX || pad.maxX == mac.minX,
+                  max(mac.minY, pad.minY) < min(mac.maxY, pad.maxY) else { return nil }
+            self.mac = mac
+            self.pad = pad
+            self.region = region
+            self.minimum = minimum
+        }
+
+        func progress(_ source: CameraSource, palm: CGPoint) -> CGFloat {
+            let x = (palm.x - region.minX) / region.width
+            return (source == .mac) == (mac.minX < pad.minX) ? x : 1 - x
+        }
+    }
+
+    private var pair: HorizontalPair?
+    private var edgeSince: TimeInterval?
+    private var edgeArmed = true
+    private var edgeOwner: CameraSource?
+
+    private mutating func clearEdge() {
+        edgeSince = nil
+        edgeArmed = true
+        edgeOwner = nil
+    }
+
+    private mutating func atEdge(_ source: CameraSource, current: Reading, next: Reading, now: TimeInterval, dragging: Bool) -> Bool {
+        guard let pair, let hand = current.selection.primary, let candidate = next.selection.primary,
+              hand.confidence >= pair.minimum, candidate.confidence >= pair.minimum,
+              current.selection.count == 1, next.selection.count == 1 else {
+            edgeSince = nil
+            return false
+        }
+        let progress = pair.progress(source, palm: hand.palmCenter)
+        // 移回內側，或拖曳中在同螢幕停留超過 0.6 秒後，自動重新解鎖反向接力（避免從 iPad 左側拖回 Mac 時卡死）。
+        if progress < 0.80 || (dragging && now - lastSwitch >= 0.60) { edgeArmed = true }
+        let threshold = dragging ? 0.90 : 0.94
+        let dwell = dragging ? 0.06 : 0.10
+        guard edgeArmed, progress >= threshold else { edgeSince = nil; return false }
+        // 副鏡頭回報或計時器不能把同一張邊緣影格累計成持續推動。
+        if edgeSince == nil { edgeSince = current.time }
+        return current.time - (edgeSince ?? current.time) >= dwell
+    }
+
     private var challengerSince: TimeInterval?
     private var lastSwitch: TimeInterval = -.infinity
     private var lastOutput: HandObservation?
+    private var lastSeen: TimeInterval = -.infinity
     private var blendStart: TimeInterval?
     private var blendOffset: (point: CGSize, pinch: CGSize, palm: CGSize)?
 
@@ -57,7 +115,32 @@ public struct DualCameraFusion: Sendable {
         self.configuration = configuration
     }
 
-    public mutating func update(mac: Reading?, pad: Reading?, now: TimeInterval) -> Output {
+    /// Vision 的 yaw 有量化誤差。相近的角度只在臉大小差異明顯時才分勝負。
+    static func facing(mac: FaceSummary?, pad: FaceSummary?) -> CameraSource? {
+        guard let mac, let pad, mac.count <= 1, pad.count <= 1 else { return nil }
+        if mac.singleFace && pad.count == 0 { return .mac }
+        if pad.singleFace && mac.count == 0 { return .pad }
+        guard mac.singleFace, pad.singleFace else { return nil }
+        if let m = mac.yawDegrees, let p = pad.yawDegrees {
+            if abs(m) - abs(p) >= 12 { return .pad }
+            if abs(p) - abs(m) >= 12 { return .mac }
+            if abs(abs(m) - abs(p)) > 6 { return nil }
+        } else if mac.frontal != pad.frontal {
+            return mac.frontal ? .mac : .pad
+        }
+        if pad.area > mac.area * 1.6 { return .pad }
+        if mac.area > pad.area * 1.6 { return .mac }
+        return nil
+    }
+
+    public mutating func update(mac: Reading?, pad: Reading?, now: TimeInterval,
+                                horizontalPair: HorizontalPair? = nil, dragging: Bool = false) -> Output {
+        if pair != horizontalPair {
+            pair = horizontalPair
+            clearEdge()
+            blendStart = nil
+            blendOffset = nil
+        }
         func score(_ r: Reading?) -> Float? {
             guard let r, now - r.time <= configuration.staleTimeout else { return nil }
             if let p = r.selection.primary { return p.confidence }
@@ -69,35 +152,67 @@ public struct DualCameraFusion: Sendable {
             guard configuration.preferTwoHands, let r else { return 1 }
             return r.selection.count
         }
+        func freshFace(_ reading: Reading?) -> FaceSummary? {
+            guard let reading, now - reading.time <= configuration.staleTimeout else { return nil }
+            return reading.face
+        }
+        let facing = Self.facing(mac: freshFace(mac), pad: freshFace(pad))
         let macScore = score(mac), padScore = score(pad)
 
         func reading(_ s: CameraSource) -> Reading? { s == .mac ? mac : pad }
         func scoreOf(_ s: CameraSource) -> Float? { s == .mac ? macScore : padScore }
 
-        // 兩端都沒有手
+        // 兩端都沒有手。
         if macScore == nil && padScore == nil {
+            // 放下手後可能已經轉向另一塊螢幕，再次舉手時重新選擇。
+            edgeSince = nil
+            if now - lastSeen > TwoHandResize.occlusionGrace { activeSource = nil; clearEdge() }
             challengerSince = nil
             lastOutput = nil
+            blendStart = nil
+            blendOffset = nil
             return Output(selection: .none, source: nil)
         }
 
+        lastSeen = now
+        // 規則：1) 看到的手比較多的鏡頭優先（雙手模式）；2) 只有一端看得到手，就由那一端接手
+        // （抓著視窗跨過 Mac ↔ iPad 的邊界時不會中斷）；3) 兩端條件相當，才用面向決定。
         if let current = activeSource, let currentScore = scoreOf(current) {
-            // 目前這端還看得到手：只有另一端「明顯且持續」更好才切換。
             let other: CameraSource = current == .mac ? .pad : .mac
-            let currentHands = completeness(reading(current)), otherHands = completeness(reading(other))
-            if let otherScore = scoreOf(other),
-               otherHands > currentHands || (otherHands == currentHands && otherScore > currentScore + configuration.switchMargin) {
-                if challengerSince == nil { challengerSince = now }
-                if let since = challengerSince, now - since >= configuration.dwell, now - lastSwitch >= configuration.minimumHold {
-                    switchTo(other, now: now, newReading: reading(other))
+            if let otherScore = scoreOf(other), let here = reading(current), let there = reading(other) {
+                let currentHands = completeness(reading(current)), otherHands = completeness(reading(other))
+                let cross = atEdge(current, current: here, next: there, now: now, dragging: dragging)
+                // 接力後仍朝向原螢幕時，臉部或信心差不能把光球拉回去。
+                if facing == current { edgeOwner = nil }
+                let otherWins = otherHands != currentHands
+                    ? otherHands > currentHands
+                    : edgeOwner == nil && (pair == nil || !dragging) &&
+                      (facing.map { $0 == other } ?? (otherScore > currentScore + configuration.switchMargin))
+                if cross && now - lastSwitch >= 0.20 {
+                    switchTo(other, now: now, newReading: there)
+                    edgeOwner = other
+                } else if otherWins {
+                    if challengerSince == nil { challengerSince = now }
+                    if let since = challengerSince, now - since >= configuration.dwell, now - lastSwitch >= configuration.minimumHold {
+                        switchTo(other, now: now, newReading: reading(other))
+                    }
+                } else {
+                    challengerSince = nil
                 }
             } else {
+                edgeSince = nil
                 challengerSince = nil
             }
         } else {
-            // 目前這端看不到手（被遮蔽或離開畫面）：另一端有手就立刻接管。
-            let next: CameraSource = (macScore ?? -1) >= (padScore ?? -1) ? .mac : .pad
-            let target = scoreOf(next) != nil ? next : (next == .mac ? .pad : .mac)
+            // 目前這端看不到手（被遮蔽、離開畫面，或還沒選過）：另一端有手就立刻接管。
+            let target: CameraSource
+            switch (macScore, padScore) {
+            case (nil, _): target = .pad
+            case (_, nil): target = .mac
+            case let (m?, p?):
+                if completeness(mac) != completeness(pad) { target = completeness(mac) > completeness(pad) ? .mac : .pad }
+                else { target = facing ?? (m >= p ? .mac : .pad) }
+            }
             switchTo(target, now: now, newReading: reading(target))
         }
 
@@ -109,7 +224,7 @@ public struct DualCameraFusion: Sendable {
         }
 
         // 切換後短暫混合，避免光球瞬間跳位。
-        if let start = blendStart, let offset = blendOffset {
+        if !configuration.preferTwoHands, let start = blendStart, let offset = blendOffset {
             let t = min(max((now - start) / configuration.blendDuration, 0), 1)
             if t >= 1 {
                 blendStart = nil
@@ -128,7 +243,13 @@ public struct DualCameraFusion: Sendable {
 
     private mutating func switchTo(_ source: CameraSource, now: TimeInterval, newReading: Reading?) {
         guard source != activeSource else { return }
-        if let previous = lastOutput, let new = newReading?.selection.primary {
+        clearEdge()
+        if activeSource != nil, let pair, let hand = newReading?.selection.primary {
+            edgeArmed = pair.progress(source, palm: hand.palmCenter) < 0.80
+        }
+        // 雙手距離必須來自同一幀。只混合主手會讓切鏡頭本身變成縮放動作。
+        if pair == nil, !configuration.preferTwoHands, configuration.blendDuration > 0,
+           let previous = lastOutput, let new = newReading?.selection.primary {
             blendOffset = (
                 CGSize(width: previous.pointTip.x - new.pointTip.x, height: previous.pointTip.y - new.pointTip.y),
                 CGSize(width: previous.pinchPoint.x - new.pinchPoint.x, height: previous.pinchPoint.y - new.pinchPoint.y),

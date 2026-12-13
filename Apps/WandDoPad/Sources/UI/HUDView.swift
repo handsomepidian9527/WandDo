@@ -13,11 +13,29 @@ struct HUDView: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            capsule
+            HStack(spacing: 8) {
+                capsule.opacity(isVisible || isExpanded ? 1 : 0)
+                Toggle(isOn: $settings.cameraAssist) {
+                    Label(settings.cameraAssist ? session.handTracker.status.text : "前鏡頭關閉",
+                          systemImage: settings.cameraAssist ? "video.fill" : "video.slash")
+                }
+                .toggleStyle(.switch)
+                .fixedSize()
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(HUDColors.primary)
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background(HUDColors.scrim, in: Capsule())
+                .accessibilityLabel("iPad 前鏡頭協作追蹤")
+                .accessibilityValue(session.handTracker.status.text)
+                .accessibilityHint("傳送手勢與臉部朝向摘要給 Mac，不傳影像")
+                .onChange(of: settings.cameraAssist) { _, _ in
+                    session.syncHandTracking()
+                    onInteraction()
+                }
+            }
             if isExpanded { panel }
         }
         .padding(16)
-        .opacity(isVisible || isExpanded ? 1 : 0)
         .animation(.easeInOut(duration: 0.3), value: isVisible)
         // 淡出後仍可點擊，並讓 VoiceOver 找得到。
         .contentShape(Rectangle())
@@ -104,22 +122,10 @@ struct HUDView: View {
                 .accessibilityHint("預設關閉。手指或筆尖在玻璃上拖曳，或使用 Mac 鏡頭魔杖，都可以瞄準")
                 .onChange(of: settings.hoverEnabled) { _, _ in onInteraction() }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle("iPad 前鏡頭協作追蹤", isOn: $settings.cameraAssist)
-                    .font(.footnote)
-                    .foregroundStyle(HUDColors.primary)
-                    .tint(Color(session.theme.palette.accentStart))
-                    .accessibilityLabel("iPad 前鏡頭協作追蹤")
-                    .accessibilityHint("用 iPad 前鏡頭在本機偵測手，補足 Mac 鏡頭看不到的角度。只傳手的關鍵點，不傳影像")
-                    .onChange(of: settings.cameraAssist) { _, _ in
-                        session.syncHandTracking()
-                        onInteraction()
-                    }
-                Text(settings.cameraAssist ? "前鏡頭：\(session.handTracker.status.text)。只傳關鍵點，不傳影像。" : "預設關閉。開啟後只在連線且 App 在前景時使用前鏡頭。")
-                    .font(.caption)
-                    .foregroundStyle(HUDColors.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("前鏡頭：\(session.handTracker.status.text)。開啟後僅在連線且 App 在前景時，傳送手勢、臉數、臉部面積與轉角，不傳影像。")
+                .font(.caption)
+                .foregroundStyle(HUDColors.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if let warning = session.lockWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")

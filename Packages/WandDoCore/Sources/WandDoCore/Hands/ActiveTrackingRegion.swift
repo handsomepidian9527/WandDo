@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// 鏡頭畫面中「要追蹤」的範圍。四邊各有一條可調的忽略邊界，邊界外的手一律忽略：
-/// 不會喚醒光球，也不會觸發任何手勢。預設忽略畫面下方 25%（鍵盤與打字的手）。
+/// 不會喚醒光球，也不會觸發任何手勢。預設忽略畫面下方 46%（鍵盤與打字的手）。
 ///
 /// 座標是使用者視角空間（原點左上、x 向使用者的右手邊增加）。
 public struct ActiveTrackingRegion: Codable, Sendable, Equatable {
@@ -15,10 +15,10 @@ public struct ActiveTrackingRegion: Codable, Sendable, Equatable {
     /// 至少要留下這麼大的有效範圍（寬、高各佔畫面的比例），避免把整個畫面都忽略掉。
     public static let minimumActiveSize = 0.1
 
-    public static let `default` = ActiveTrackingRegion(top: 0, bottom: 0.25, left: 0, right: 0)
+    public static let `default` = ActiveTrackingRegion()
     public static let full = ActiveTrackingRegion(top: 0, bottom: 0, left: 0, right: 0)
 
-    public init(top: Double = 0, bottom: Double = 0.25, left: Double = 0, right: Double = 0) {
+    public init(top: Double = 0, bottom: Double = 0.46, left: Double = 0, right: Double = 0) {
         self.top = top
         self.bottom = bottom
         self.left = left

@@ -74,7 +74,11 @@ final class HandCoordinator {
     private(set) var macReport = HandTrackingReport.empty
     private(set) var padReport = HandTrackingReport.empty
 
-    @ObservationIgnored var boundsProvider: () -> CGRect = { .zero }
+    @ObservationIgnored var boundsForSource: (CameraSource?) -> CGRect = { _ in .zero }
+    private func boundsProvider() -> CGRect { boundsForSource(activeSource) }
+    @ObservationIgnored private var horizontalPair: DualCameraFusion.HorizontalPair?
+    @ObservationIgnored private var handoff: CameraPointMapper.Handoff?
+    @ObservationIgnored private var handoffPointer: CGPoint?
     @ObservationIgnored var onEvent: ((String) -> Void)?
 
     // MARK: 內部
@@ -89,6 +93,14 @@ final class HandCoordinator {
     @ObservationIgnored private var filter = OneEuroFilter2D(minCutoff: 1.75, beta: 24)
     @ObservationIgnored private var macReading: DualCameraFusion.Reading?
     @ObservationIgnored private var padReading: DualCameraFusion.Reading?
+    @ObservationIgnored private var lastSource: CameraSource?
+    @ObservationIgnored private var lastBounds: CGRect?
+    @ObservationIgnored private var lastSample: TimeInterval?
+    @ObservationIgnored private var grabChirality: Chirality?
+    @ObservationIgnored private var padFace: FaceSummary?
+    var recentPadFace: FaceSummary? {
+        ProcessInfo.processInfo.systemUptime - lastPadFrame <= fusion.configuration.staleTimeout ? padFace : nil
+    }
     @ObservationIgnored private var lastIngest: TimeInterval = 0
     @ObservationIgnored private var lastPadFrame: TimeInterval = -.infinity
     @ObservationIgnored private var tick: Timer?
@@ -131,30 +143,38 @@ final class HandCoordinator {
     func ingestLocal(_ frame: HandFrame, faceBoxes: [CGRect] = []) {
         guard pausedReason == nil else { macReading = nil; return }
         let filter = FaceOverlapIgnore()
-        let usable = HandFrame(hands: frame.hands.filter { !filter.ignores($0, faces: faceBoxes) })
-        macReading = reading(from: usable, selector: &macSelector)
+        var usable = frame
+        usable.hands.removeAll { filter.ignores($0, faces: faceBoxes) }
+        macReading = reading(from: usable, source: .mac, selector: &macSelector)
         process()
     }
 
     func ingestRemote(_ frame: HandFrame) {
         let now = ProcessInfo.processInfo.systemUptime
+        if frame == .empty { clearRemote(); process(); return }
+        padFace = frame.face
         lastPadFrame = now
         if !padCameraActive { padCameraActive = true }
         guard pausedReason == nil else { padReading = nil; return }
-        padReading = reading(from: frame, selector: &padSelector)
+        padReading = reading(from: frame, source: .pad, selector: &padSelector)
         process()
     }
 
     /// 鏡頭被關閉或 iPad 離線：清掉該端的資料。
     func clearLocal() { macReading = nil; macSelector.resetSticky(); macReport = .empty }
-    func clearRemote() { padReading = nil; padSelector.resetSticky(); padCameraActive = false; padReport = .empty }
+    func clearRemote() { padFace = nil; padReading = nil; padSelector.resetSticky(); padCameraActive = false; padReport = .empty }
 
-    private func reading(from frame: HandFrame, selector: inout HandSelector) -> DualCameraFusion.Reading {
+    private func reading(from frame: HandFrame, source: CameraSource, selector: inout HandSelector) -> DualCameraFusion.Reading {
         let now = ProcessInfo.processInfo.systemUptime
-        // 已抓取或縮放中：主手與副手的角色固定，不因姿勢或信心變化互換。
-        selector.rolesLocked = gestures.isGrabbing || gestures.isExpanding
+        let grabbing = gestures.isGrabbing || isLockedByHand
+        let locked = grabbing || gestures.isExpanding
+        let isActive = activeSource == nil || activeSource == source
+        // 只鎖定目前主控鏡頭的角色；待機鏡頭不鎖死舊手，並在抓取期間對齊主手的左右手身分，避免跨屏接錯手。
+        selector.rolesLocked = locked && isActive
+        selector.preferredChirality = (grabbing && activeSource != nil && activeSource != source) ? grabChirality : nil
         // 忽略區在選手時一起判斷，被排除的手會留下原因，而不是當作沒看到。
-        return DualCameraFusion.Reading(selection: selector.select(frame.hands, region: region, now: now), time: now)
+        return DualCameraFusion.Reading(selection: selector.select(frame.hands, region: region, now: now), time: now,
+                                        face: frame.face, aspectRatio: frame.aspectRatio)
     }
 
     private func publishReports(now: TimeInterval) {
@@ -183,7 +203,7 @@ final class HandCoordinator {
             gestures.noteExternalGrab(false, now: now)
         }
         isLockedByHand = state.isLocked
-        if !state.isLocked { filter.reset(); pointerStabilizer.reset() }
+        if !state.isLocked { filter.reset(); pointerStabilizer.reset(); handoff = nil; handoffPointer = nil }
     }
 
     /// 人臉防護的結果。暫停時立刻放開正在抓的視窗、清掉手勢狀態，並把光球收起來。
@@ -196,6 +216,8 @@ final class HandCoordinator {
         if gestures.isExpanding { engine.endExpand(commit: nil) }
         if handGrabActive || engine.grabbed != nil { handGrabActive = false; engine.endGrab() }
         gestures.reset()
+        handoff = nil
+        handoffPointer = nil
         gestures.abortGrab(now: now)
         closeModalUI()
         macReading = nil
@@ -246,13 +268,42 @@ final class HandCoordinator {
     private func process() {
         let now = ProcessInfo.processInfo.systemUptime
         lastIngest = now
-        let fused = fusion.update(mac: macReading, pad: padReading, now: now)
-        if activeSource != fused.source {
-            // 兩個鏡頭沒有互相校正：換鏡頭時，縮放與拖曳都以新鏡頭重新對齊。
-            if activeSource != nil, fused.source != nil { gestures.noteSourceChanged() }
-            activeSource = fused.source
+        horizontalPair = padCameraActive ? DualCameraFusion.HorizontalPair(
+            mac: boundsForSource(.mac), pad: boundsForSource(.pad),
+            region: region.mappingRegion(reach: reach), minimum: minimumConfidence) : nil
+        let fused = fusion.update(mac: macReading, pad: padReading, now: now,
+                                  horizontalPair: horizontalPair, dragging: gestures.isGrabbing || isLockedByHand)
+        if activeSource != fused.source { activeSource = fused.source }
+        if let source = fused.source, let sample = source == .pad ? padReading : macReading {
+            let bounds = boundsProvider()
+            let aspect = sample.aspectRatio.flatMap { (0.25...4).contains($0) ? $0 : nil } ?? Self.cameraAspect
+            // 即使中間有空幀也要重新對齊。避免把另一部相機的座標當成拖曳或快揮。
+            if lastSource != source || lastBounds != bounds || gestures.configuration.aspectRatio != aspect {
+                if lastSource != nil { gestures.noteSourceChanged() }
+                handoff = nil
+                handoffPointer = lastSource != nil && (horizontalPair != nil || isLockedByHand) ? engine.lastPointer : nil
+                lastSource = source
+                lastBounds = bounds
+                gestures.configuration.aspectRatio = aspect
+                filter.reset()
+                pointerStabilizer.reset()
+                targetStabilizer.reset()
+                modalHistory.removeAll()
+            } else if lastSample == sample.time {
+                // 副鏡頭更新或計時器觸發，不可把同一筆主鏡頭資料重複當成新姿勢。
+                publishReports(now: now)
+                return
+            }
+            lastSample = sample.time
+        } else {
+            lastSample = nil
         }
         if trackedHand != fused.selection.primary { trackedHand = fused.selection.primary }
+        if gestures.isGrabbing || isLockedByHand {
+            if let chirality = fused.selection.primary?.chirality { grabChirality = chirality }
+        } else {
+            grabChirality = nil
+        }
 
         for command in gestures.update(fused.selection, now: now) {
             handle(command, fused: fused.selection, now: now)
@@ -273,6 +324,7 @@ final class HandCoordinator {
             engine.overlay.showHandMarkers([])
             return
         }
+        guard let activeSource else { engine.overlay.showHandMarkers([]); return }
         let report = activeSource == .pad ? padSelector.report : macSelector.report
         let mapping = region.mappingRegion(reach: reach)
         let bounds = boundsProvider()
@@ -334,6 +386,8 @@ final class HandCoordinator {
             refreshChip()
 
         case .aimLost:
+            handoff = nil
+            handoffPointer = nil
             filter.reset()
             pointerStabilizer.reset()
             targetStabilizer.reset()
@@ -343,13 +397,17 @@ final class HandCoordinator {
         case .grabBegan(let point):
             // 抓取位置不經過濾波：它本來就是握拳之前的穩定位置。
             // 抓的是使用者剛才看到被高亮的那個視窗（穩定目標），不是握拳瞬間游標剛好蓋到的視窗。
-            let position = clamp(CameraPointMapper.quartzPoint(
-                normalized: CameraPointMapper.screenPoint(userView: point, region: region.mappingRegion(reach: reach)),
-                in: boundsProvider()))
+            let position = quartz(point, now: now, smoothed: false)
+            handoff = nil
             handGrabActive = true
             engine.beginGrab(at: position, windowID: targetStabilizer.currentID, flickOnRelease: true)
 
         case .grabReanchor(let point):
+            if horizontalPair != nil || handoff != nil {
+                handoffPointer = engine.lastPointer
+                filter.reset()
+                pointerStabilizer.reset()
+            }
             engine.reanchorDrag(at: quartz(point, now: now, smoothed: true))
 
         case .grabMoved(let point):
@@ -357,6 +415,8 @@ final class HandCoordinator {
             refreshChip()
 
         case .grabEnded(let reason):
+            handoff = nil
+            handoffPointer = nil
             handGrabActive = false
             targetStabilizer.reset()
             switch reason {
@@ -382,7 +442,9 @@ final class HandCoordinator {
                 let screen = clamp(CameraPointMapper.quartzPoint(
                     normalized: CameraPointMapper.screenPoint(userView: mid, region: region.mappingRegion(reach: reach)),
                     in: boundsProvider()))
-                engine.beginExpand(near: screen)
+                let bounds = boundsProvider()
+                let display = engine.displayMonitor.displays.first { $0.bounds == bounds }
+                engine.beginExpand(near: screen, displayID: display?.id)
             } else {
                 engine.beginExpand(near: nil)
             }
@@ -638,14 +700,21 @@ final class HandCoordinator {
 
     /// 使用者視角空間 → Mac 的 Quartz 全域座標。
     private func quartz(_ userView: CGPoint, now: TimeInterval, smoothed: Bool) -> CGPoint {
-        let normalized = CameraPointMapper.screenPoint(userView: userView, region: region.mappingRegion(reach: reach))
+        let dragging = handGrabActive || isLockedByHand
+        let normalized = CameraPointMapper.screenPoint(userView: userView, region: region.mappingRegion(reach: reach),
+                                                       allowHorizontalOverflow: dragging && horizontalPair != nil)
         let point = smoothed ? filter.filter(normalized, at: now) : normalized
         var result = CameraPointMapper.quartzPoint(normalized: point, in: boundsProvider())
+        if let pointer = handoffPointer {
+            handoff = CameraPointMapper.Handoff(pointer: pointer, mapped: result, now: now)
+            handoffPointer = nil
+        }
+        if let handoff { result = handoff.position(result, dragging: dragging, now: now) }
         if smoothed { result = pointerStabilizer.apply(result) }   // 手停住時的微小抖動不要讓光球跟著晃
         return clamp(result)
     }
 
-    /// 讓點落在某個螢幕內：多螢幕之間有縫隙或排列不規則時，不會掉到沒有畫面的地方。
+    /// 讓點落在所有顯示器的聯集內：抓著視窗時可以連續跨過 Mac ↔ 副螢幕的邊界，空隙中的點會夾回最近的螢幕。
     private func clamp(_ point: CGPoint) -> CGPoint {
         QuartzGeometry.clamp(point, to: engine.displayMonitor.displays)
     }

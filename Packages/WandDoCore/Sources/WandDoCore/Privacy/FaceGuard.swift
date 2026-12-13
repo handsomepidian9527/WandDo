@@ -126,7 +126,7 @@ public struct FaceGuard: Sendable {
     }
 
     @discardableResult
-    public mutating func ingest(faces: [FaceReading], now: TimeInterval) -> FaceGuardState {
+    public mutating func ingest(faces: [FaceReading], now: TimeInterval, padFace: FaceSummary? = nil) -> FaceGuardState {
         lastCheck = now
         lastFaceCount = faces.count
         lastOwnerDistance = faces.compactMap(\.ownerDistance).min()
@@ -135,7 +135,7 @@ public struct FaceGuard: Sendable {
             lastVerdict = nil
             return state
         }
-        let verdict = evaluate(faces)
+        let verdict = evaluate(faces, padFace: padFace)
         lastVerdict = verdict
         if let verdict {
             goodStreak = 0
@@ -149,11 +149,14 @@ public struct FaceGuard: Sendable {
         return state
     }
 
-    private func evaluate(_ faces: [FaceReading]) -> FaceGuardReason? {
+    private func evaluate(_ faces: [FaceReading], padFace: FaceSummary?) -> FaceGuardReason? {
         if configuration.basicEnabled {
-            if faces.isEmpty { return .noFace }
-            if faces.count >= 2 { return .multipleFaces }
-            if let yaw = faces[0].yawDegrees, abs(yaw) > configuration.maxYawDegrees { return .lookingAway }
+            if faces.count >= 2 || (padFace?.count ?? 0) >= 2 { return .multipleFaces }
+            // 正對已連線的 iPad 也算看著工作區。本人比對仍只採信 Mac 的本機特徵。
+            if padFace?.frontal != true {
+                if faces.isEmpty { return .noFace }
+                if let yaw = faces.first?.yawDegrees, abs(yaw) > configuration.maxYawDegrees { return .lookingAway }
+            }
         }
         if ownerActive {
             if faces.isEmpty { return .noFace }

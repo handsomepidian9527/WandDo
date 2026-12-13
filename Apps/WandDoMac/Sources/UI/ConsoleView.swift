@@ -244,7 +244,11 @@ struct ConsoleView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 row("目前追蹤", model.hands.summary)
-                row("iPad 鏡頭協作", model.hands.padCameraActive ? "使用中（只傳關鍵點，不傳影像）" : "未啟用")
+                row("iPad 鏡頭協作", model.hands.padCameraActive ? "已收到協作資料（不傳影像）" : "未啟用")
+                if model.hands.activeSource != nil {
+                    let bounds = model.trackingBounds
+                    row("目前瞄準螢幕", model.displays.first { $0.bounds == bounds }?.name ?? "所有螢幕")
+                }
             }
 
             slider("辨識信心門檻", value: $model.handMinimumConfidence, range: 0.1...0.8, step: 0.05,
@@ -253,9 +257,14 @@ struct ConsoleView: View {
             row("目前信心", model.hands.trackedHand.map { "\(Int($0.confidence * 100))%" } ?? "—")
 
             Text("忽略區").font(.headline).foregroundStyle(WandDoSettingsColors.primaryColor)
-            Text("位於這些邊界外的手一律忽略：不會喚醒光球，也不會觸發手勢。預設忽略畫面下方 25%（鍵盤區）。")
+            Text("預設忽略畫面下方 46%。舉手後稍微放低，仍會繼續追蹤。")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
+            if model.ignoreBottom == 0.25 {
+                Button("目前沿用 25%，將下方忽略區改為 46%") {
+                    model.ignoreBottom = ActiveTrackingRegion.default.bottom
+                }
+            }
             slider("上方", value: $model.ignoreTop, range: 0...0.6, step: 0.01,
                    display: "\(Int(model.ignoreTop * 100))%", hint: "忽略鏡頭畫面最上面的這一段")
             slider("下方（鍵盤區）", value: $model.ignoreBottom, range: 0...0.6, step: 0.01,
@@ -477,10 +486,24 @@ struct ConsoleView: View {
     private var streamSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("串流目標顯示器")
+            Toggle(isOn: $model.virtualDisplayEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("建立 iPad 專用延伸虛擬螢幕").foregroundStyle(WandDoSettingsColors.primaryColor)
+                    Text("1194×834 @2x、60Hz，延伸模式（不是鏡像），開啟後自動串流它。關閉或結束 WandDo 時會移除。這是整個專案唯一用到系統私有介面的功能（CGVirtualDisplay），日後 macOS 更新可能失效，失效時只會顯示原因，不影響其他功能。")
+                        .font(.caption).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityLabel("建立 iPad 專用延伸虛擬螢幕")
+            if let status = model.virtualDisplayStatus {
+                Text(status).font(.callout).foregroundStyle(WandDoSettingsColors.secondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Picker("串流目標顯示器", selection: $model.streamDisplayPreference) {
                 Text(model.automaticLabel).tag(DisplayID?.none)
                 ForEach(model.displays) { Text(model.displayLabel($0)).tag(Optional($0.id)) }
             }
+            .disabled(model.virtualDisplayEnabled)
             .accessibilityLabel("串流目標顯示器")
             Text("串流狀態：\(model.streamStatus)")
                 .font(.callout).foregroundStyle(WandDoSettingsColors.primaryColor)

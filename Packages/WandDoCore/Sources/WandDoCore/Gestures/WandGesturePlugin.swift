@@ -80,6 +80,12 @@ public struct GestureHand: Sendable, Equatable {
 
     /// 自然握拳或捏合：抓住的姿勢。
     public var isGrabbing: Bool { stablePosture == .pinch || stablePosture == .fist }
+    /// 抓握中，容許穩定姿勢還沒建立（手剛從遮擋回來，防抖要再等一下）：這時改看原始姿勢。
+    /// 只給「已經在進行」的手勢判斷續行用，開始與放開仍然只看穩定姿勢。
+    public var isGrabbingNow: Bool {
+        let posture = stablePosture ?? observation.posture
+        return posture == .pinch || posture == .fist
+    }
     /// 手掌中心：不受手指開合影響，所以抓取、拖曳與縮放都用它，張手或握拳時位置不會跳。
     public var palm: CGPoint { observation.palmCenter }
 

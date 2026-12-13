@@ -111,12 +111,12 @@ struct HandAnalyzerTests {
 
 @Suite("ActiveTrackingRegion")
 struct ActiveTrackingRegionTests {
-    @Test func defaultIgnoresBottomQuarterForTheKeyboard() {
+    @Test func defaultIgnoresDeskHeight() {
         let r = ActiveTrackingRegion.default
         #expect(r.isIgnored(CGPoint(x: 0.5, y: 0.9)))
         #expect(r.isIgnored(CGPoint(x: 0.5, y: 0.76)))
         #expect(!r.isIgnored(CGPoint(x: 0.5, y: 0.5)))
-        #expect(!r.isIgnored(CGPoint(x: 0.5, y: 0.75)))   // 邊界上算有效
+        #expect(!r.isIgnored(CGPoint(x: 0.5, y: 0.54)))   // 邊界上算有效
         #expect(!r.isIgnored(CGPoint(x: 0.0, y: 0.0)))
     }
 
@@ -137,7 +137,7 @@ struct ActiveTrackingRegionTests {
         // 指尖伸進忽略區
         #expect(region.isIgnored(hand(.point, at: CGPoint(x: 0.5, y: 0.9), palm: CGPoint(x: 0.5, y: 0.5))))
         // 都在有效區
-        #expect(!region.isIgnored(hand(.point, at: CGPoint(x: 0.5, y: 0.4), palm: CGPoint(x: 0.5, y: 0.55))))
+        #expect(!region.isIgnored(hand(.point, at: CGPoint(x: 0.5, y: 0.4), palm: CGPoint(x: 0.5, y: 0.53))))
     }
 
     @Test func clampingKeepsAMinimumActiveArea() {

@@ -82,6 +82,8 @@ public struct GrabThrowGesture: WandGesturePlugin {
         let now = input.now
         if input.sourceEpoch != lastEpoch {
             lastEpoch = input.sourceEpoch
+            tracker.reset()
+            pendingSince = nil
             needsReanchor = true
         }
         defer {

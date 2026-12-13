@@ -404,12 +404,100 @@ struct TwoHandExpandGestureTests {
         #expect(abs((scales(r).first ?? 0) - before) < 0.01)              // 以目前尺寸重新對齊
     }
 
+    @Test func closeHandsThroughSelectorAndFusionRecoverAfterOcclusion() throws {
+        var selector = HandSelector(mode: .twoHand)
+        var fusion = DualCameraFusion()
+        fusion.configuration.preferTwoHands = true
+        var engine = GestureEngine(configuration: twoHandConfig())
+        var scales: [Double] = []
+        var time = 0.0
+        func step(_ spread: Double, hidePrimary: Bool = false) -> HandSelection {
+            time += 1.0 / 30
+            let (a, b) = pair(.pinch, spread: spread)
+            selector.rolesLocked = engine.isExpanding
+            let selected = selector.select(hidePrimary ? [b] : [b, a], now: time)
+            let out = fusion.update(mac: .init(selection: selected, time: time), pad: nil, now: time)
+            for command in engine.update(out.selection, now: time) {
+                if case .expandScale(let scale) = command { scales.append(scale) }
+                #expect(!command.isExpandEnded && !command.isGrabBegan)
+            }
+            return selected
+        }
+        for _ in 0..<12 { _ = step(0.2) }
+        #expect(engine.isExpanding)
+        let before = try #require(scales.last)
+        let count = scales.count
+        #expect(step(0.04).count == 2)
+        for _ in 0..<8 { #expect(step(0.04, hidePrimary: true).primary == nil) }
+        #expect(scales.count == count)
+        #expect(step(0.32).primary?.chirality == .right)
+        #expect(engine.isExpanding && scales.count == count + 1)
+        #expect(abs((scales.last ?? 0) - before) < 0.001)
+        for _ in 0..<9 { _ = step(0.4) }
+        #expect(abs((scales.last ?? 0) - 1.25) < 0.01)
+    }
+
+    @Test func jitterAndOneFrameSpikeCannotTriggerResizeCommit() {
+        var r = ready()
+        for spread in [0.20, 0.203, 0.199, 0.20, 0.68, 0.201, 0.199] {
+            let (a, b) = pair(.fist, spread: spread)
+            r.run(spread == 0.20 ? 0.4 : 1.0 / 30, a, secondary: b)
+        }
+        #expect(r.engine.isExpanding)
+        #expect(scales(r).allSatisfy { abs($0 - 1) < 0.001 })
+        let (wide, second) = pair(.fist, spread: 0.5)
+        r.run(0.4, wide, secondary: second)
+        #expect((scales(r).last ?? 0) > 1.8)
+        r.run(0.5, wide)
+        #expect(r.engine.isExpanding)                                      // 遮擋寬限是 0.6 秒
+        r.run(0.2, wide)
+        #expect(!r.engine.isExpanding)
+        guard case .expandEnded(_, let commit)? = r.commands.last(where: { $0.isExpandEnded }) else {
+            Issue.record("遮擋逾時應結束縮放")
+            return
+        }
+        #expect(commit == nil)
+    }
+
+    @Test func cameraHandoffRebasesBothPalmsWithoutBlending() {
+        var r = ready()
+        let (a, b) = pair(.fist, spread: 0.2)
+        r.run(0.4, a, secondary: b)
+        var f = DualCameraFusion()
+        f.configuration.preferTwoHands = true
+        _ = f.update(mac: .init(selection: .init(primary: a, secondary: b), time: 0), pad: nil, now: 0)
+        let (c, d) = pair(.fist, spread: 0.5)
+        let pad = HandSelection(primary: c, secondary: d)
+        r.engine.noteSourceChanged()
+        r.clearLog()
+        for i in 1...12 {
+            let t = Double(i) / 30
+            let output = f.update(mac: nil, pad: .init(selection: pad, time: t), now: t)
+            #expect(output.selection == pad)
+            r.run(1.0 / 30, output.selection)
+        }
+        #expect(r.engine.isExpanding && scales(r).count == 12)
+        #expect(scales(r).allSatisfy { abs($0 - 1) < 0.001 })
+    }
+
     @Test func aLongDropoutEndsTheResize() {
         var r = ready()
         let a = pair(.fist, spread: 0.2)
         r.run(0.4, a.0, secondary: a.1)
         r.run(1.0, hand(.fist))
         #expect(r.count(where: \.isExpandEnded) == 1)
+    }
+
+    @Test func misclassifiedOpenHandDuringOcclusionCannotReleaseOnRecovery() {
+        var r = ready()
+        let (a, b) = pair(.pinch, spread: 0.2)
+        r.run(0.4, a, secondary: b)
+        r.clearLog()
+        let blurry = pair(.openPalm, spread: 0.6, secondKeyJoints: 0.1)
+        r.run(0.26, a, secondary: blurry.1)
+        r.run(1.0 / 30, a, secondary: b)
+        #expect(r.engine.isExpanding && scales(r) == [1])
+        #expect(!r.commands.contains { $0.isExpandEnded })
     }
 
     @Test func unclearKeyJointsHoldInsteadOfResizingWildly() {
@@ -604,5 +692,74 @@ struct ModalPickTests {
         var r = overview()
         r.run(1.0, hand(.fist))
         #expect(!r.commands.contains { $0.isGrabBegan })
+    }
+}
+
+@Suite("黃金 4 式 ③：雙手縮放起手與遮擋恢復")
+struct TwoHandExpandStartTests {
+    private func config() -> GestureEngineConfiguration {
+        var c = GestureEngineConfiguration()
+        c.twoHandEnabled = true
+        return c
+    }
+    private func pair(_ posture: HandPosture, spread: Double) -> (HandObservation, HandObservation) {
+        (palmHand(posture, at: CGPoint(x: 0.5 + spread / 2, y: 0.4)),
+         palmHand(posture, at: CGPoint(x: 0.5 - spread / 2, y: 0.4), chirality: .left))
+    }
+    private func scales(_ r: EngineRunner) -> [Double] {
+        r.commands.compactMap { if case .expandScale(let s) = $0 { s } else { nil } }
+    }
+    private func ready() -> EngineRunner {
+        var r = EngineRunner(configuration: config())
+        let open = pair(.openPalm, spread: 0.2)
+        r.run(0.5, open.0, secondary: open.1)
+        return r
+    }
+
+    @Test func aSingleFrameDistanceDipDuringTheStartDoesNotRestartTheDwell() {
+        var r = ready()
+        let grab = pair(.fist, spread: 0.2)
+        let tooClose = pair(.fist, spread: 0.02)
+        r.run(0.17, grab.0, secondary: grab.1)                             // 姿勢穩定，抓握計時開始（還沒到開始縮放）
+        r.run(1.0 / 30, tooClose.0, secondary: tooClose.1)                 // 單幀距離略小於門檻
+        r.run(0.1, grab.0, secondary: grab.1)
+        #expect(r.has(.expandBegan))                                       // 沒有清掉計時，所以很快就開始
+    }
+
+    @Test func aSingleFramePostureFlickerDuringTheStartDoesNotRestartTheDwell() {
+        var r = ready()
+        let grab = pair(.fist, spread: 0.2)
+        r.run(0.15, grab.0, secondary: grab.1)
+        let other = pair(.other, spread: 0.2)
+        r.run(1.0 / 30, other.0, secondary: other.1)
+        r.run(0.15, grab.0, secondary: grab.1)
+        #expect(r.has(.expandBegan))
+    }
+
+    @Test func aLongBreakStillRestartsTheDwell() {
+        var r = ready()
+        let grab = pair(.fist, spread: 0.2)
+        r.run(0.12, grab.0, secondary: grab.1)
+        let other = pair(.other, spread: 0.2)
+        r.run(0.5, other.0, secondary: other.1)
+        r.run(0.05, grab.0, secondary: grab.1)
+        #expect(!r.engine.isExpanding)
+    }
+
+    @Test func aHandHiddenForHalfASecondResumesWithoutAJumpAndPastTheGraceItEnds() {
+        var r = ready()
+        let start = pair(.fist, spread: 0.2)
+        r.run(0.4, start.0, secondary: start.1)
+        let wide = pair(.fist, spread: 0.3)
+        r.run(0.3, wide.0, secondary: wide.1)
+        let before = scales(r).last ?? 0
+        r.clearLog()
+        r.run(0.5, wide.0)                                                 // 0.5 秒遮擋：仍在寬限（0.6 秒）內
+        #expect(scales(r).isEmpty && r.engine.isExpanding)
+        let back = pair(.fist, spread: 0.4)
+        r.run(0.25, back.0, secondary: back.1)                             // 副手姿勢要重新穩定約 0.1 秒
+        #expect(abs((scales(r).first ?? 0) - before) < 0.01)               // 以目前尺寸重新對齊，不跳
+        r.run(0.7, back.0)                                                 // 超過寬限
+        #expect(!r.engine.isExpanding)
     }
 }

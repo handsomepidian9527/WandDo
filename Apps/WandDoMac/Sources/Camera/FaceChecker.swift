@@ -21,13 +21,14 @@ struct FaceCheckSettings: Sendable {
 struct FaceCheckResult: Sendable {
     var faces: [FaceReading]
     var faceBoxes: [CGRect]
+    var summary: FaceSummary
     /// 註冊精靈要求擷取時，這次擷取到的特徵向量（封存資料）。
     var enrollmentSample: Data?
 }
 
 final class FaceChecker: @unchecked Sendable {
     /// 臉的寬度（佔畫面寬度的比例）小於這個值就不算（背景裡走過的人）。
-    static let minimumFaceWidth = 0.08
+    static let minimumFaceWidth = VisionHandAdapter.minimumFaceWidth
 
     private var cachedTemplates: [VNFeaturePrintObservation] = []
     private var cachedTemplateData: [Data] = []
@@ -63,7 +64,7 @@ final class FaceChecker: @unchecked Sendable {
            let print = featurePrint(of: observations[0].boundingBox, handler: handler) {
             sample = try? NSKeyedArchiver.archivedData(withRootObject: print, requiringSecureCoding: true)
         }
-        return FaceCheckResult(faces: faces, faceBoxes: observations.map(\.boundingBox), enrollmentSample: sample)
+        return FaceCheckResult(faces: faces, faceBoxes: observations.map(\.boundingBox), summary: VisionHandAdapter.faceSummary(observations), enrollmentSample: sample)
     }
 
     /// 只對臉部區域（稍微放大）算特徵向量。

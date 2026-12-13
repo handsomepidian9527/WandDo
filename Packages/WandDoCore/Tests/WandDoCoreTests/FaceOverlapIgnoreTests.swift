@@ -29,4 +29,16 @@ struct FaceOverlapIgnoreTests {
         custom.chinExpansion = 0
         #expect(!custom.ignores(sample(CGPoint(x: 0.7, y: 0.64)), faces: [face]))
     }
+
+    @Test func fingertipsTouchingEyeOrForeheadAreaAreIgnored() {
+        let eyeRubHand = HandObservation(
+            chirality: .right, posture: .pinch,
+            pointTip: CGPoint(x: 0.7, y: 0.28),
+            pinchPoint: CGPoint(x: 0.7, y: 0.28),
+            palmCenter: CGPoint(x: 0.7, y: 0.72),
+            confidence: 1,
+            wrist: CGPoint(x: 0.7, y: 0.80)
+        )
+        #expect(filter.ignores(eyeRubHand, faces: [face]))
+    }
 }

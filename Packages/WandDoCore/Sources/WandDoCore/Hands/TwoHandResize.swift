@@ -5,6 +5,35 @@ import Foundation
 ///
 /// 縮放倍率 = 兩手目前的距離 ÷ 開始時的距離。視窗以中心為準縮放，並限制在最小尺寸與螢幕可用範圍內。
 public struct TwoHandResize: Sendable, Equatable {
+    public static let occlusionGrace: TimeInterval = 0.33
+
+    /// 先用三幀中位數排除單幀尖峰，再以實際時間平滑。停止時忽略約 2 個 VGA 像素的擺動。
+    struct DistanceFilter: Sendable {
+        private var recent: [Double] = []
+        private var target = 0.0
+        private var value = 0.0
+        private var time = 0.0
+
+        mutating func reset(to distance: Double, now: TimeInterval) {
+            recent = [distance, distance]
+            target = distance
+            value = distance
+            time = now
+        }
+
+        mutating func feed(_ distance: Double, now: TimeInterval) -> Double {
+            if recent.isEmpty { reset(to: distance, now: now) }
+            recent.append(distance)
+            let median = recent.sorted()[1]
+            recent.removeFirst()
+            if abs(median - target) >= 0.004 { target = median }
+            let alpha = 1 - exp(-max(0, now - time) / 0.045)
+            value += alpha * (target - value)
+            time = now
+            return value
+        }
+    }
+
     public static let minimumScale = 0.25
     public static let maximumScale = 4.0
     /// 開始時兩手至少要隔這麼遠（使用者視角空間），太近的話倍率會劇烈跳動。

@@ -112,16 +112,38 @@ public struct HandObservation: Codable, Sendable, Equatable {
     }
 }
 
+/// 只描述臉的數量、最大臉佔畫面的面積與左右轉角。nil 摘要代表未知，count == 0 才是確定沒看到臉。
+public struct FaceSummary: Codable, Sendable, Equatable {
+    public var count: Int
+    public var area: Double
+    public var yawDegrees: Double?
+
+    public init(count: Int, area: Double, yawDegrees: Double? = nil) {
+        self.count = count
+        self.area = area
+        self.yawDegrees = yawDegrees
+    }
+
+    var singleFace: Bool { count == 1 && area > 0 && area <= 1 }
+    var frontal: Bool { singleFace && abs(yawDegrees ?? 180) <= 30 }
+}
+
 /// 某個鏡頭某一幀看到的所有手。
 public struct HandFrame: Codable, Sendable, Equatable {
     public var hands: [HandObservation]
 
-    public init(hands: [HandObservation]) {
+    public var face: FaceSummary?
+    /// 轉正後的影像寬高比，舊版沒有這兩個欄位。
+    public var aspectRatio: Double?
+
+    public init(hands: [HandObservation], face: FaceSummary? = nil, aspectRatio: Double? = nil) {
         self.hands = hands
+        self.face = face
+        self.aspectRatio = aspectRatio
     }
 
     public static let empty = HandFrame(hands: [])
 }
 
-/// iPad 前鏡頭協作追蹤傳給 Mac 的內容。只有輕量的關鍵點摘要，不含影像。
+/// iPad 前鏡頭協作追蹤傳給 Mac 的內容。只有手部與面向摘要，不含影像。
 public typealias RemoteHandObservation = HandFrame

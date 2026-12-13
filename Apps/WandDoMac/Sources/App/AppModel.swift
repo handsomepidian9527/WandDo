@@ -42,6 +42,17 @@ final class AppModel {
         }
     }
 
+    /// 內建的 iPad 專用延伸虛擬螢幕（開啟後優先串流它）。
+    var virtualDisplayEnabled: Bool {
+        didSet {
+            guard virtualDisplayEnabled != oldValue else { return }
+            UserDefaults.standard.set(virtualDisplayEnabled, forKey: Keys.virtualDisplay)
+            applyVirtualDisplay()
+        }
+    }
+    /// 虛擬螢幕的狀態或失敗原因（給主控台顯示）。
+    private(set) var virtualDisplayStatus: String?
+    @ObservationIgnored private let virtualDisplay: any VirtualDisplayProviding = VirtualDisplayService()
     // 鏡頭魔杖
     var cameraEnabled: Bool {
         didSet {
@@ -165,6 +176,7 @@ final class AppModel {
         static let handConfidence = "wanddo.handMinimumConfidence"
         static let lastSingleHandMode = "wanddo.lastSingleHandMode"
         static let palmSwipe = "wanddo.palmSwipeAction"
+        static let virtualDisplay = "wanddo.virtualDisplayEnabled"
         static let ignoreTop = "wanddo.ignoreTop"
         static let ignoreBottom = "wanddo.ignoreBottom"
         static let ignoreLeft = "wanddo.ignoreLeft"
@@ -184,6 +196,7 @@ final class AppModel {
         streamDisplayPreference = Self.load(Keys.streamDisplay)
         trackingDisplayPreference = Self.load(Keys.trackingDisplay)
         cameraEnabled = defaults.bool(forKey: Keys.cameraEnabled)
+        virtualDisplayEnabled = defaults.bool(forKey: Keys.virtualDisplay)
         cameraReach = defaults.object(forKey: Keys.cameraReach) as? Double ?? 0.8
         cameraSmoothing = defaults.object(forKey: Keys.cameraSmoothing) as? Double ?? 0.55
         cameraFlickSpeed = defaults.object(forKey: Keys.cameraFlick) as? Double ?? Double(WandDoEngine.defaultLocalFlickConfiguration.flickSpeed)
@@ -234,14 +247,17 @@ final class AppModel {
         server.onPadDisconnected = { [weak self] in self?.hands.clearRemote() }
 
         // 兩個鏡頭（Mac、iPad）都走同一條：忽略區 → 慣用手過濾 → 融合 → 手勢狀態機
-        hands.boundsProvider = { [weak self] in self?.trackingBounds ?? .zero }
+        hands.boundsForSource = { [weak self] in self?.trackingBounds(for: $0) ?? .zero }
         hands.onEvent = { [weak self] message in self?.record(message) }
         hands.mode = handMode
         hands.aimStyle = aimStyle
         hands.invertChirality = invertChirality
         hands.minimumConfidence = Float(handMinimumConfidence)
         hands.palmSwipeAction = palmSwipeAction
-        camera.onFaces = { [weak self] result in self?.faceGuard.handle(result) }
+        camera.onFaces = { [weak self] result in
+            guard let self else { return }
+            faceGuard.handle(result, padFace: hands.recentPadFace)
+        }
         faceGuard.onSettingsChange = { [weak self] settings in self?.camera.setFaceSettings(settings) }
         faceGuard.requestCapture = { [weak self] in self?.camera.requestEnrollmentCapture() }
         faceGuard.cameraRunningProvider = { [weak self] in self?.camera.status.isRunning ?? false }
@@ -260,6 +276,7 @@ final class AppModel {
         applyFlickConfiguration()
 
         displays = displayMonitor.displays
+        if virtualDisplayEnabled { applyVirtualDisplay() }
         video.selectedDisplayID = effectiveStreamDisplayID
         server.start()
         syncFromServer()
@@ -296,6 +313,7 @@ final class AppModel {
     }
 
     func stop() {
+        virtualDisplay.destroy()   // 不留下幽靈螢幕
         faceGuard.stop()
         hands.stop()
         camera.stop()   // 關閉鏡頭，綠燈熄滅
@@ -350,9 +368,11 @@ final class AppModel {
         }
     }
 
-    var trackingBounds: CGRect {
-        if let id = trackingDisplayPreference, let display = displays.first(where: { $0.id == id }) { return display.bounds }
-        return QuartzGeometry.unionBounds(of: displays) ?? .zero
+    var trackingBounds: CGRect { trackingBounds(for: hands.activeSource) }
+
+    private func trackingBounds(for source: CameraSource?) -> CGRect {
+        CameraPointMapper.trackingBounds(source: source, displays: displays, streamedID: effectiveStreamDisplayID,
+                                         macPreference: trackingDisplayPreference, padActive: hands.padCameraActive)
     }
 
     var cameraStatusText: String {
@@ -388,6 +408,8 @@ final class AppModel {
 
     /// 實際串流的顯示器：使用者的選擇（若螢幕還在），否則自動。
     var effectiveStreamDisplayID: DisplayID? {
+        // 開啟內建虛擬螢幕時，優先串流它（iPad 看到的是獨立的延伸桌面，不是鏡像）。
+        if virtualDisplayEnabled, let id = virtualDisplay.displayID, displays.contains(where: { $0.id == id }) { return id }
         if let preference = streamDisplayPreference, displays.contains(where: { $0.id == preference }) { return preference }
         return automaticStreamDisplayID
     }
@@ -403,6 +425,22 @@ final class AppModel {
 
     /// 串流目標改變時：停止舊串流並重新發邀請給已連線的 iPad。
     /// - Returns: 是否真的改變了目標。
+    /// 依開關建立或移除虛擬螢幕。螢幕出現或消失後，`displayMonitor.onChange` 會更新串流目標。
+    private func applyVirtualDisplay() {
+        guard virtualDisplayEnabled else {
+            virtualDisplay.destroy()
+            virtualDisplayStatus = nil
+            return
+        }
+        do {
+            let id = try virtualDisplay.create(VirtualDisplaySpec())
+            virtualDisplayStatus = "已建立（顯示器 \(id)）：到「系統設定 > 顯示器」可以調整它的位置。"
+        } catch {
+            virtualDisplayEnabled = false   // 先關掉開關（會清除狀態文字），再寫入失敗原因
+            virtualDisplayStatus = "無法建立虛擬螢幕：\(error.localizedDescription)"
+        }
+    }
+
     @discardableResult
     private func applyStreamDisplay(reoffer: Bool) -> Bool {
         let target = effectiveStreamDisplayID
