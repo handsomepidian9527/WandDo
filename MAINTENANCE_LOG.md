@@ -5,6 +5,22 @@
 
 ---
 
+## [2026-12-13] 跨螢幕拖曳放手防彈回＋拂掌完成光球提示＋雙端安裝（建置與安裝完成，待實機驗收）
+
+- **變更與範圍**：
+  - `Apps/WandDoMac/Sources/Engine/WandDoEngine.swift`：
+    - `castTargets(for:)`: 當視窗已從 `dragStartDisplay` 跨到另一個螢幕時，排除原螢幕作為快甩目標，避免放手瞬間手回縮被誤判為拋回主螢幕。
+    - `fixSizeAfterDrop(window:startDisplay:)`: 改以使用者實際放手當下的 `window.frame` 判定目標螢幕並透過 `WindowMovePlan` 執行 `Size → Position → Size` 校正，避免較大視窗跨到 `1194×834` 虛擬螢幕放手時超框被系統彈回主螢幕。
+  - `Apps/WandDoMac/Sources/Hands/HandCoordinator.swift`：`performPalmSwipe` 成功時同步呼叫 `engine.overlay.showChip` 顯示「←／→ 切換桌面」或「←／→ 送往左／右側螢幕」即時畫面提示。
+- **驗證結果（實際執行過）**
+  - `WandDoCore`（`swift test`）：**371 tests in 57 suites 全數通過**（3.491s，0 failures）。
+  - `WandDoMac`（Debug）：`xcodebuild` **BUILD SUCCEEDED**（0 編譯錯誤，1 則系統 `appintentsmetadataprocessor` 警告），已覆蓋更新 `/Applications/WandDo.app`。
+  - `WandDoPad`（Debug-iphoneos，目標 `00008122-001221600A23801C`）：`xcodebuild` **BUILD SUCCEEDED**（0 編譯錯誤）。
+  - 實機安裝：`xcrun devicectl device install app` 成功安裝 `com.linchengen.wanddo.pad` 至實體 iPad（`吃藥一定ipad溫開水` / iPad Air 11-inch M3）。
+- **尚未驗證**：跨螢幕拖曳至 iPad 放手是否完全不再彈回主螢幕、拂掌光球提示與操作手感實機驗收。
+
+---
+
 ## [2026-12-13] 雙鏡頭權重融合（Phase B）＋單掌橫拂重設計（Phase A）＋雙端安裝（建置與安裝完成，待實機驗收）
 
 - **Phase B 變更與範圍（雙鏡頭權重模型）**：

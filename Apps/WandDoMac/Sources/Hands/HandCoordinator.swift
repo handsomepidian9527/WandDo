@@ -506,6 +506,7 @@ final class HandCoordinator {
         switch palmSwipeAction {
         case .switchSpace:
             if SystemActions.switchSpace(direction) {
+                engine.overlay.showChip(direction == .left ? "← 切換桌面" : "→ 切換桌面", near: engine.lastPointer)
                 onEvent?(direction == .left ? "偵測到單掌左拂：已送出 Control＋左方向鍵切換桌面" : "偵測到單掌右拂：已送出 Control＋右方向鍵切換桌面")
             } else {
                 onEvent?("需要「輔助使用」權限才能切換桌面")
@@ -524,6 +525,7 @@ final class HandCoordinator {
                 onEvent?(direction == .left ? "左邊沒有螢幕" : "右邊沒有螢幕")
                 return
             }
+            engine.overlay.showChip(direction == .left ? "← 送往左側螢幕" : "→ 送往右側螢幕", near: engine.lastPointer)
             onEvent?(direction == .left ? "偵測到單掌左拂：正在將視窗掃向左側螢幕" : "偵測到單掌右拂：正在將視窗掃向右側螢幕")
             Task { await engine.perform(.cast(toDisplay: id), windowID: target.id) }
         }

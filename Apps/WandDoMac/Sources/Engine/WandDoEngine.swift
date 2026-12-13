@@ -319,16 +319,16 @@ final class WandDoEngine {
         }
     }
 
-    /// 視窗被拖到不同解析度的螢幕後，依 `Size → Position → Size` 讓它完整落在目標螢幕內。
+    /// 視窗被拖到不同解析度的螢幕後，依 `Size → Position → Size` 讓它完整落在目標螢幕內，避免超框被系統彈回原螢幕。
     private func fixSizeAfterDrop(window: WindowInfo, startDisplay: DisplayID?) async {
+        guard let target = QuartzGeometry.display(mostlyContaining: window.frame, in: displayMonitor.displays),
+              target.id != startDisplay
+        else { return }
         try? await Task.sleep(for: .milliseconds(60))
         scanner.invalidate()
         let windows = scanner.windows(maxAge: 0)
-        guard let current = windows.first(where: { $0.id == window.id }),
-              let target = QuartzGeometry.display(mostlyContaining: current.frame, in: displayMonitor.displays),
-              target.id != startDisplay
-        else { return }
-        let plan = WindowMovePlan(desiredFrame: current.frame, targetBounds: target.visibleBounds)
+        guard let current = windows.first(where: { $0.id == window.id }) else { return }
+        let plan = WindowMovePlan(desiredFrame: window.frame, targetBounds: target.visibleBounds)
         _ = await ax.perform(.move(plan), window: current, siblings: windows.filter { $0.pid == current.pid })
     }
 
@@ -504,7 +504,11 @@ final class WandDoEngine {
 
     private func castTargets(for window: WindowInfo) -> [FlickDirection: DisplayID] {
         guard let display = QuartzGeometry.display(mostlyContaining: window.frame, in: displayMonitor.displays) else { return [:] }
-        return QuartzGeometry.neighborDisplays(of: display.id, in: displayMonitor.displays)
+        let neighbors = QuartzGeometry.neighborDisplays(of: display.id, in: displayMonitor.displays)
+        if let start = dragStartDisplay, start != display.id {
+            return neighbors.filter { $0.value != start }
+        }
+        return neighbors
     }
 
     // MARK: Action
