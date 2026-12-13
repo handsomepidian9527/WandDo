@@ -44,10 +44,11 @@ enum SystemActions {
     /// 做法是送出「Control + 左／右方向鍵」，這是 macOS 預設的「移到左／右邊的空間」鍵盤快速鍵
     /// （系統設定 > 鍵盤 > 鍵盤快速鍵 > Mission Control）。如果你關掉或改過這個快速鍵，這個手勢就不會有作用。
     /// 送出按鍵需要「輔助使用」權限。
-    static func switchSpace(_ direction: HorizontalDirection) {
+    @discardableResult
+    static func switchSpace(_ direction: HorizontalDirection) -> Bool {
         guard Permissions.isAccessibilityGranted else {
             Permissions.promptAccessibility()
-            return
+            return false
         }
         let keyCode: CGKeyCode = direction == .left ? 123 : 124   // ←、→
         for keyDown in [true, false] {
@@ -56,5 +57,6 @@ enum SystemActions {
             event.flags = [.maskControl, .maskSecondaryFn]
             event.post(tap: .cghidEventTap)
         }
+        return true
     }
 }

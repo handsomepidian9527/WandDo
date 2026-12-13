@@ -312,4 +312,43 @@ struct DualCameraFusionTests {
         let out = f.update(mac: r, pad: nil, now: 0)
         #expect(out.selection.secondary == second)
     }
+
+    @Test func orbLocalityAnchorsCameraDuringDragAndHandsOverWhenOrbCrosses() {
+        var f = DualCameraFusion()
+        var t = 0.0
+        // 起手在 Mac：光點在 Mac，即使 iPad 原始信心略高也不會搶走主控。
+        for _ in 0..<25 {
+            t += 1.0 / 30
+            let out = f.update(mac: reading(0.75, at: CGPoint(x: 0.5, y: 0.5), time: t),
+                               pad: reading(0.95, at: CGPoint(x: 0.5, y: 0.5), time: t),
+                               now: t, dragging: true, orbSource: .mac)
+            #expect(out.source == .mac)
+        }
+        // 光點／視窗移進 iPad 螢幕，且主手較居中於 iPad：權重翻轉並接手。
+        for _ in 0..<30 {
+            t += 1.0 / 30
+            _ = f.update(mac: reading(0.75, at: CGPoint(x: 0.85, y: 0.5), time: t),
+                         pad: reading(0.85, at: CGPoint(x: 0.5, y: 0.5), time: t),
+                         now: t, dragging: true, orbSource: .pad)
+        }
+        #expect(f.activeSource == .pad)
+    }
+
+    @Test func deferSwitchPausesNormalSwitchDuringSwipeButAllowsLossTakeover() {
+        var f = DualCameraFusion()
+        var t = 0.0
+        _ = f.update(mac: reading(0.5, time: t), pad: nil, now: t)
+        for _ in 0..<25 {
+            t += 1.0 / 30
+            _ = f.update(mac: reading(0.5, time: t), pad: reading(0.95, time: t), now: t, deferSwitch: true)
+        }
+        #expect(f.activeSource == .mac)
+        // 原鏡頭失去追蹤（超過 staleTimeout）時，即使 deferSwitch 為 true 仍應讓另一端立刻接管。
+        let lostAt = t
+        while t - lostAt < 0.35 {
+            t += 1.0 / 30
+            _ = f.update(mac: reading(0.5, time: lostAt), pad: reading(0.95, time: t), now: t, deferSwitch: true)
+        }
+        #expect(f.activeSource == .pad)
+    }
 }

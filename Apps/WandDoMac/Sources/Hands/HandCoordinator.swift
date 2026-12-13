@@ -97,6 +97,7 @@ final class HandCoordinator {
     @ObservationIgnored private var lastBounds: CGRect?
     @ObservationIgnored private var lastSample: TimeInterval?
     @ObservationIgnored private var grabChirality: Chirality?
+    @ObservationIgnored private var swipeTargetID: WindowID?
     @ObservationIgnored private var padFace: FaceSummary?
     var recentPadFace: FaceSummary? {
         ProcessInfo.processInfo.systemUptime - lastPadFrame <= fusion.configuration.staleTimeout ? padFace : nil
@@ -271,8 +272,15 @@ final class HandCoordinator {
         horizontalPair = padCameraActive ? DualCameraFusion.HorizontalPair(
             mac: boundsForSource(.mac), pad: boundsForSource(.pad),
             region: region.mappingRegion(reach: reach), minimum: minimumConfidence) : nil
+        let orbPoint = engine.grabbed.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? engine.lastPointer
+        let orbSource: CameraSource? = orbPoint.flatMap { p in
+            if padCameraActive && boundsForSource(.pad).contains(p) { return .pad }
+            if boundsForSource(.mac).contains(p) { return .mac }
+            return nil
+        }
         let fused = fusion.update(mac: macReading, pad: padReading, now: now,
-                                  horizontalPair: horizontalPair, dragging: gestures.isGrabbing || isLockedByHand)
+                                  horizontalPair: horizontalPair, dragging: gestures.isGrabbing || isLockedByHand,
+                                  orbSource: orbSource, deferSwitch: gestures.isSwiping)
         if activeSource != fused.source { activeSource = fused.source }
         if let source = fused.source, let sample = source == .pad ? padReading : macReading {
             let bounds = boundsProvider()
@@ -308,9 +316,18 @@ final class HandCoordinator {
         for command in gestures.update(fused.selection, now: now) {
             handle(command, fused: fused.selection, now: now)
         }
+        if gestures.isPalmArmed {
+            if swipeTargetID == nil { swipeTargetID = engine.currentTarget?.id }
+        } else {
+            swipeTargetID = nil
+        }
         if gestureHint != gestures.hint {
             gestureHint = gestures.hint
-            if mode == .twoHand, gestures.isGrabbing || gestures.isExpanding || gestureHint != nil { refreshChip() }
+            if (mode == .twoHand && (gestures.isGrabbing || gestures.isExpanding)) || gestureHint != nil {
+                refreshChip()
+            } else if gestureHint == nil && !gestures.isGrabbing && !gestures.isExpanding {
+                refreshChip()
+            }
         }
         updateHandMarkers(fused.selection)
         publishReports(now: now)
@@ -484,13 +501,19 @@ final class HandCoordinator {
 
     /// 單掌橫拂：切換桌面，或把目前視窗掃向相鄰螢幕（設定可選）。
     private func performPalmSwipe(_ direction: HorizontalDirection) {
+        let savedID = swipeTargetID
+        swipeTargetID = nil
         switch palmSwipeAction {
         case .switchSpace:
-            SystemActions.switchSpace(direction)
-            onEvent?(direction == .left ? "偵測到單掌左拂：已送出 Control＋左方向鍵切換桌面" : "偵測到單掌右拂：已送出 Control＋右方向鍵切換桌面")
+            if SystemActions.switchSpace(direction) {
+                onEvent?(direction == .left ? "偵測到單掌左拂：已送出 Control＋左方向鍵切換桌面" : "偵測到單掌右拂：已送出 Control＋右方向鍵切換桌面")
+            } else {
+                onEvent?("需要「輔助使用」權限才能切換桌面")
+            }
         case .sweepWindow:
             let displays = engine.displayMonitor.displays
-            guard let target = engine.currentTarget,
+            let savedWindow = savedID.flatMap { id in engine.scanner.windows(maxAge: 0.2).first { $0.id == id } }
+            guard let target = savedWindow ?? engine.currentTarget,
                   let here = QuartzGeometry.display(mostlyContaining: target.frame, in: displays)
             else {
                 onEvent?("沒有可以掃走的視窗：先把手舉起來瞄準一個視窗")
@@ -685,6 +708,8 @@ final class HandCoordinator {
                     } else {
                         text = "已抓取：\(grabbed.ownerName)・張開手放下"
                     }
+                } else if gestures.isPalmArmed, let hint = gestures.hint {
+                    text = hint
                 } else if mode == .twoHand, let hint = gestures.hint {
                     text = hint
                 } else if let hovered = engine.hovered {

@@ -37,6 +37,9 @@ public struct GestureEngine: Sendable {
     public private(set) var isGrabbing = false
     /// 雙手縮放進行中。
     public private(set) var isExpanding = false
+    /// 單掌橫拂已張掌準備好／正在快速橫拂中。
+    public private(set) var isPalmArmed = false
+    public private(set) var isSwiping = false
 
     private var primaryPosture = PostureDebouncer()
     private var secondaryPosture = PostureDebouncer()
@@ -102,6 +105,8 @@ public struct GestureEngine: Sendable {
         secondaryStablePosture = nil
         isGrabbing = false
         isExpanding = false
+        isPalmArmed = false
+        isSwiping = false
         isUncertain = false
         externalGrab = false
         mode = .normal
@@ -147,6 +152,9 @@ public struct GestureEngine: Sendable {
             externalGrab: externalGrab, quietUntil: quietUntil, sourceEpoch: sourceEpoch)
 
         let produced = registry.update(input)
+        let palm = registry.plugins.compactMap { $0 as? PalmSwipeGesture }.first
+        isPalmArmed = palm?.isArmed ?? false
+        isSwiping = palm?.isSwiping ?? false
         for command in produced {
             switch command {
             case .grabBegan:

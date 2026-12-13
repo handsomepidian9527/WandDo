@@ -134,7 +134,8 @@ public struct DualCameraFusion: Sendable {
     }
 
     public mutating func update(mac: Reading?, pad: Reading?, now: TimeInterval,
-                                horizontalPair: HorizontalPair? = nil, dragging: Bool = false) -> Output {
+                                horizontalPair: HorizontalPair? = nil, dragging: Bool = false,
+                                orbSource: CameraSource? = nil, deferSwitch: Bool = false) -> Output {
         if pair != horizontalPair {
             pair = horizontalPair
             clearEdge()
@@ -161,6 +162,20 @@ public struct DualCameraFusion: Sendable {
 
         func reading(_ s: CameraSource) -> Reading? { s == .mac ? mac : pad }
         func scoreOf(_ s: CameraSource) -> Float? { s == .mac ? macScore : padScore }
+        func weight(for source: CameraSource, reading r: Reading?, baseScore: Float) -> Float {
+            var w = baseScore
+            if let palm = r?.selection.primary?.palmCenter {
+                let dist = Float(hypot(Double(palm.x - 0.5), Double(palm.y - 0.5)))
+                w += max(0, 0.25 - dist * 0.5)
+            }
+            if orbSource == source {
+                w += dragging ? 0.40 : 0.15
+            }
+            if !dragging, facing == source {
+                w += 0.70
+            }
+            return w
+        }
 
         // 兩端都沒有手。
         if macScore == nil && padScore == nil {
@@ -176,25 +191,35 @@ public struct DualCameraFusion: Sendable {
 
         lastSeen = now
         // 規則：1) 看到的手比較多的鏡頭優先（雙手模式）；2) 只有一端看得到手，就由那一端接手
-        // （抓著視窗跨過 Mac ↔ iPad 的邊界時不會中斷）；3) 兩端條件相當，才用面向決定。
+        // （抓著視窗跨過 Mac ↔ iPad 的邊界時不會中斷）；3) 兩端條件相當，依主手居中度、光點所在螢幕與面向權重決定。
         if let current = activeSource, let currentScore = scoreOf(current) {
             let other: CameraSource = current == .mac ? .pad : .mac
-            if let otherScore = scoreOf(other), let here = reading(current), let there = reading(other) {
-                let currentHands = completeness(reading(current)), otherHands = completeness(reading(other))
+            if deferSwitch {
+                edgeSince = nil
+                challengerSince = nil
+            } else if let otherScore = scoreOf(other), let here = reading(current), let there = reading(other) {
+                let currentHands = completeness(here), otherHands = completeness(there)
                 let cross = atEdge(current, current: here, next: there, now: now, dragging: dragging)
                 // 接力後仍朝向原螢幕時，臉部或信心差不能把光球拉回去。
                 if facing == current { edgeOwner = nil }
-                let otherWins = otherHands != currentHands
-                    ? otherHands > currentHands
-                    : edgeOwner == nil && (pair == nil || !dragging) &&
-                      (facing.map { $0 == other } ?? (otherScore > currentScore + configuration.switchMargin))
+                let allowWeighted = edgeOwner == nil && (orbSource != nil || pair == nil || !dragging)
+                let otherWins: Bool
+                if otherHands != currentHands {
+                    otherWins = otherHands > currentHands
+                } else if allowWeighted {
+                    let currentWeight = weight(for: current, reading: here, baseScore: currentScore)
+                    let otherWeight = weight(for: other, reading: there, baseScore: otherScore)
+                    otherWins = otherWeight > currentWeight + configuration.switchMargin
+                } else {
+                    otherWins = false
+                }
                 if cross && now - lastSwitch >= 0.20 {
                     switchTo(other, now: now, newReading: there)
                     edgeOwner = other
                 } else if otherWins {
                     if challengerSince == nil { challengerSince = now }
                     if let since = challengerSince, now - since >= configuration.dwell, now - lastSwitch >= configuration.minimumHold {
-                        switchTo(other, now: now, newReading: reading(other))
+                        switchTo(other, now: now, newReading: there)
                     }
                 } else {
                     challengerSince = nil
@@ -211,7 +236,11 @@ public struct DualCameraFusion: Sendable {
             case (_, nil): target = .mac
             case let (m?, p?):
                 if completeness(mac) != completeness(pad) { target = completeness(mac) > completeness(pad) ? .mac : .pad }
-                else { target = facing ?? (m >= p ? .mac : .pad) }
+                else {
+                    let mw = weight(for: .mac, reading: mac, baseScore: m)
+                    let pw = weight(for: .pad, reading: pad, baseScore: p)
+                    target = mw >= pw ? .mac : .pad
+                }
             }
             switchTo(target, now: now, newReading: reading(target))
         }

@@ -284,6 +284,8 @@ public struct SwipeDetector: Sendable {
     /// 水平平均速度下限（每秒，使用者視角空間）。要「快速」才算，慢慢移動手只是在瞄準。
     public var minimumSpeed = 0.9
     public var cooldown: TimeInterval = 1.0
+    /// 啟用短區間速度檢查，避免起手前停頓把平均速度稀釋掉（保留 ModalPickGesture 原行為）。
+    public var useSubWindow = false
 
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
     private var lastSwipe: TimeInterval = -.infinity
@@ -292,10 +294,36 @@ public struct SwipeDetector: Sendable {
 
     public mutating func reset() { samples.removeAll() }
 
+    public func hasActiveMotion(now: TimeInterval) -> Bool {
+        guard let last = samples.last, now - last.time <= 0.08 else { return false }
+        let recent = samples.filter { now - $0.time <= 0.20 }
+        guard let first = recent.first else { return false }
+        return abs(Double(last.point.x - first.point.x)) >= 0.08
+    }
+
     public mutating func feed(point: CGPoint, now: TimeInterval, aspectRatio: Double) -> HorizontalDirection? {
         samples.append((now, point))
         samples.removeAll { now - $0.time > window }
-        guard samples.count >= 3, let first = samples.first, let last = samples.last, now - lastSwipe >= cooldown else { return nil }
+        guard samples.count >= 3, let last = samples.last, now - lastSwipe >= cooldown else { return nil }
+        if useSubWindow {
+            for i in stride(from: samples.count - 2, through: 0, by: -1) {
+                let first = samples[i]
+                let duration = last.time - first.time
+                guard duration >= minimumDuration else { continue }
+                let dx = Double(last.point.x - first.point.x)
+                let dy = Double(last.point.y - first.point.y) / aspectRatio
+                guard abs(dx) >= minimumDistance,
+                      abs(dy) <= abs(dx) * 0.6,
+                      abs(dx) / duration >= minimumSpeed,
+                      isConsistentDirection(from: i, sign: dx > 0 ? 1 : -1)
+                else { continue }
+                lastSwipe = now
+                samples.removeAll()
+                return dx > 0 ? .right : .left
+            }
+            return nil
+        }
+        guard let first = samples.first else { return nil }
         let dx = Double(last.point.x - first.point.x)
         let dy = Double(last.point.y - first.point.y) / aspectRatio   // 與 x 同尺度
         let duration = last.time - first.time
@@ -307,6 +335,16 @@ public struct SwipeDetector: Sendable {
         lastSwipe = now
         samples.removeAll()
         return dx > 0 ? .right : .left
+    }
+
+    private func isConsistentDirection(from startIndex: Int, sign: Double) -> Bool {
+        var extreme = Double(samples[startIndex].point.x) * sign
+        for j in startIndex..<samples.count {
+            let projected = Double(samples[j].point.x) * sign
+            if projected < extreme - 0.06 { return false }
+            if projected > extreme { extreme = projected }
+        }
+        return true
     }
 }
 

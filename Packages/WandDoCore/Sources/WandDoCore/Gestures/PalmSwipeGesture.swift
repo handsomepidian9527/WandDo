@@ -18,37 +18,96 @@ public enum PalmSwipeAction: String, Codable, CaseIterable, Sendable, Equatable 
 
 /// ④ 單掌橫拂。
 ///
-/// 單手張掌，快速往左或往右橫拂 → `palmSwipe`。Mac 依設定決定是切換桌面（Spaces），還是把視窗掃向相鄰螢幕。
-/// 要「快速」才算：慢慢移動手只是在瞄準。剛放開視窗、剛結束縮放之後的一小段時間不判定，
-/// 免得一個甩手動作同時觸發兩件事。雙手模式下兩隻手都在畫面中時，不判定（那是外撥散開的範圍）。
+/// 單手確認張掌（`.openPalm`）進入準備，快速往左或往右橫拂 → `palmSwipe`。
+/// 揮動過程容許動態模糊暫時判成 `.other` 與短暫掉幀（≤ 80ms），但不由非張掌直接起手。
+/// 剛放開視窗、剛結束縮放之後的一小段時間不判定，雙手模式下兩隻手都在畫面中時也不判定。
 public struct PalmSwipeGesture: WandGesturePlugin {
     public let id = "palmSwipe"
     public let priority = 30
     public var detector = SwipeDetector()
+    public var dropoutGrace: TimeInterval = 0.08
+    public private(set) var isArmed = false
+    public private(set) var isSwiping = false
+
     private var lastEpoch = 0
+    private var missingSince: TimeInterval?
+    private var swipeSince: TimeInterval?
 
-    public init() { detector.minimumSpeed = 0.7 }
+    public init() {
+        detector.minimumSpeed = 0.7
+        detector.useSubWindow = true
+    }
 
-    public mutating func reset() { detector.reset() }
+    public var hint: String? {
+        isArmed ? "張掌就緒・快速左右拂" : nil
+    }
+
+    public mutating func reset() {
+        detector.reset()
+        isArmed = false
+        isSwiping = false
+        missingSince = nil
+        swipeSince = nil
+    }
 
     public mutating func update(_ input: GestureInput) -> GestureOutput {
         if lastEpoch != input.sourceEpoch { reset(); lastEpoch = input.sourceEpoch }
         guard !input.isSuppressed, !input.externalGrab, input.mode == .normal, !input.penMode,
-              let hand = input.primary,
-              hand.observation.posture != .fist, hand.observation.posture != .pinch,
-              hand.stablePosture != .fist, hand.stablePosture != .pinch,
-              !(input.twoHandEnabled && input.secondary != nil)
+              !(input.twoHandEnabled && input.secondary != nil),
+              input.now >= input.quietUntil
         else {
-            detector.reset()
+            reset()
             return .idle
         }
-        guard input.now >= input.quietUntil else {
-            detector.reset()
+        guard let hand = input.primary, !input.isUncertain else {
+            // 揮動中短暫掉幀（動態模糊）不立刻清空準備狀態，超過容錯才重置。
+            if isArmed {
+                if missingSince == nil { missingSince = input.now }
+                if let since = missingSince, input.now - since <= dropoutGrace {
+                    updateSwiping(now: input.now)
+                    return .idle
+                }
+            }
+            reset()
             return .idle
         }
+        missingSince = nil
+
+        let posture = hand.observation.posture
+        let stable = hand.stablePosture
+        if posture == .fist || posture == .pinch || stable == .fist || stable == .pinch {
+            reset()
+            return .idle
+        }
+
+        if !isArmed {
+            guard stable == .openPalm else {
+                detector.reset()
+                isSwiping = false
+                swipeSince = nil
+                return .idle
+            }
+            isArmed = true
+        } else if posture != .openPalm && posture != .other && stable != .openPalm && stable != .other {
+            reset()
+            return .idle
+        }
+
         if let direction = detector.feed(point: hand.palm, now: input.now, aspectRatio: input.aspectRatio) {
+            reset()
             return GestureOutput(commands: [.palmSwipe(direction)])
         }
+        updateSwiping(now: input.now)
         return .idle
+    }
+
+    private mutating func updateSwiping(now: TimeInterval) {
+        if isArmed && detector.hasActiveMotion(now: now) {
+            if swipeSince == nil { swipeSince = now }
+            isSwiping = now - (swipeSince ?? now) <= 0.20
+        } else {
+            swipeSince = nil
+            isSwiping = false
+        }
     }
 }

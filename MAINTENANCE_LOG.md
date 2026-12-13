@@ -5,6 +5,27 @@
 
 ---
 
+## [2026-12-13] 雙鏡頭權重融合（Phase B）＋單掌橫拂重設計（Phase A）＋雙端安裝（建置與安裝完成，待實機驗收）
+
+- **Phase B 變更與範圍（雙鏡頭權重模型）**：
+  - `Packages/WandDoCore/Sources/WandDoCore/Hands/DualCameraFusion.swift`：`update` 新增 `orbSource` 與 `deferSwitch` 參數，建立統一計分權重（基礎信心＋主手離畫面中心居中度最高 `0.25`＋光點／視窗所在螢幕加權，拖曳中 `0.40`／瞄準 `0.15`＋非拖曳面向加權 `0.70`），並支援在進行明確橫拂（`deferSwitch == true`）時暫緩一般切換（失手時仍即時接管）。
+  - `Apps/WandDoMac/Sources/Hands/HandCoordinator.swift`：依抓取視窗中心或最新光球座標計算 `orbSource` 並傳入 `fusion.update`。
+  - `Packages/WandDoCore/Tests/WandDoCoreTests/DualCameraFusionTests.swift`：新增 `orbLocalityAnchorsCameraDuringDragAndHandsOverWhenOrbCrosses` 與 `deferSwitchPausesNormalSwitchDuringSwipeButAllowsLossTakeover`。
+- **Phase A 變更與範圍（單掌橫拂 4 狀態重設計）**：
+  - `Packages/WandDoCore/Sources/WandDoCore/Gestures/WandGesturePlugin.swift`：`SwipeDetector` 新增可選 `useSubWindow` 短區間掃描（含方向一致性檢查，排除起手前停頓稀釋且不影響 `ModalPickGesture`）與 `hasActiveMotion(now:)`。
+  - `Packages/WandDoCore/Sources/WandDoCore/Gestures/PalmSwipeGesture.swift`：改為穩定張掌（`.openPalm`）起手、揮動過程容許 `.other` 與最多 `0.08s` 掉幀容錯、暴露 `isArmed` / `isSwiping`（上限 `0.20s`）與「張掌就緒・快速左右拂」提示。
+  - `Packages/WandDoCore/Sources/WandDoCore/Gestures/GestureEngine.swift`：暴露 `isPalmArmed` 與 `isSwiping`。
+  - `Apps/WandDoMac/Sources/System/SystemActions.swift` 與 `Apps/WandDoMac/Sources/Hands/HandCoordinator.swift`：確認張掌就緒時鎖定 `swipeTargetID` 避免掃送錯視窗；`switchSpace` 回傳實際執行布林值以反映輔助使用權限狀態。
+  - `Packages/WandDoCore/Tests/WandDoCoreTests/GoldenFourTests.swift`：將 `curledFingersCanSwipeAtModerateSpeed` 替換為張掌起手防誤觸、動態模糊轉 `.other`、起手前停頓短區間成功與 `0.06s` 掉幀恢復四項測試。
+- **驗證結果（實際執行過）**
+  - `WandDoCore`（`swift test`）：**371 tests in 57 suites 全數通過**（4.099s，0 failures）。
+  - `WandDoMac`（Debug）：`xcodebuild` **BUILD SUCCEEDED**（0 編譯錯誤，1 則系統 `appintentsmetadataprocessor` 警告），已覆蓋更新 `/Applications/WandDo.app`。
+  - `WandDoPad`（Debug-iphoneos，目標 `00008122-001221600A23801C`）：`xcodebuild` **BUILD SUCCEEDED**（0 編譯錯誤，1 則系統 `appintentsmetadataprocessor` 警告）。
+  - 實機安裝：`xcrun devicectl device install app` 成功安裝 `com.linchengen.wanddo.pad` 至實體 iPad（`吃藥一定ipad溫開水` / iPad Air 11-inch M3）。
+- **尚未驗證**：雙鏡頭權重融合於雙螢幕中間拖曳的實機準確度、張掌起手＋短區間橫拂實機成功率與誤觸改善幅度。
+
+---
+
 ## [2026-12-13] 強化揉眼睛防誤觸與 iPad 回程拖曳接力＋雙端安裝（建置與安裝完成，待實機驗收）
 
 - **變更與範圍**：

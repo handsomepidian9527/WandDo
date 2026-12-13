@@ -578,10 +578,36 @@ struct PalmSwipeGestureTests {
         #expect(left.has(.palmSwipe(.left)))
     }
 
-    @Test func curledFingersCanSwipeAtModerateSpeed() {
+    @Test func curledFingersWithoutOpenPalmStartCannotSwipe() {
         var r = EngineRunner()
         r.run(0.4, hand(.other, CGPoint(x: 0.3, y: 0.4)))
-        sweep(from: 0.3, to: 0.58, over: 0.35, posture: .other, into: &r)
+        sweep(from: 0.3, to: 0.65, over: 0.3, posture: .other, into: &r)
+        #expect(r.count(where: \.isSwipe) == 0)
+    }
+
+    @Test func openPalmStartCanBlurToOtherDuringFastSwipe() {
+        var r = EngineRunner()
+        r.run(0.2, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
+        #expect(r.engine.isPalmArmed)
+        sweep(from: 0.3, to: 0.65, over: 0.24, posture: .other, into: &r)
+        #expect(r.has(.palmSwipe(.right)))
+    }
+
+    @Test func pauseBeforeFastSwipeStillTriggersViaSubWindow() {
+        var r = EngineRunner()
+        // 先張掌停頓 0.3 秒，再快速揮過 0.25（傳統整段平均會被稀釋到 < 0.7）
+        r.run(0.3, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
+        sweep(from: 0.3, to: 0.56, over: 0.18, posture: .openPalm, into: &r)
+        #expect(r.has(.palmSwipe(.right)))
+    }
+
+    @Test func briefDropoutMidSwipeRecoversWithinGrace() {
+        var r = EngineRunner()
+        r.run(0.2, hand(.openPalm, CGPoint(x: 0.3, y: 0.4)))
+        r.run(0.06, hand(.openPalm, CGPoint(x: 0.4, y: 0.4)))
+        // 短暫掉手 0.06 秒（<= 0.08s 容錯）
+        r.run(0.06, nil)
+        sweep(from: 0.48, to: 0.68, over: 0.12, posture: .other, into: &r)
         #expect(r.has(.palmSwipe(.right)))
     }
 
