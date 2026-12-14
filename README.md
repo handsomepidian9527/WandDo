@@ -91,6 +91,13 @@ WandDo/
 - **v0.5.x *(current)*** — Built-in `CGVirtualDisplay` extended screen toggle, dual-camera weighted handoff (`orbSource` + hand centrality), eye-rub & `46%` desk ignore guard, cross-display drop anti-bounce, edge snap preview & Sidecar compatibility; Palm Swipe paused pending UX rework.
 - **Next** — Re-integrating **Apple Pencil Pro** (orientation-independent tracking, Barrel Roll, haptics), Palm Swipe UX redesign, TLS-PSK encrypted pairing, and Homebrew Cask release.
 
+## Known Issues
+
+- **Palm Swipe (④)**: Paused by default to avoid conflicting with normal aiming and cross-display handoff.
+- **Permission re-prompt on restart**: Restarting (or rebuilding) the Mac app may require re-granting macOS permissions.
+- **iPad Air camera instability in strong ambient light**: Under bright lighting, the iPad Air front camera can struggle to capture hands reliably, causing missed detections when idle/still/open or extra false detections.
+- **Tracking stalls when another person faces the iPad**: When someone nearby faces the iPad camera, hand tracking can stall and stop detecting the user's hand.
+
 ## Acknowledgements
 
 - Virtual display runtime interface references [KhaosT/CGVirtualDisplay](https://github.com/KhaosT/CGVirtualDisplay) (`Apache-2.0`) and [Stengo/DeskPad](https://github.com/Stengo/DeskPad) (`MIT`). No GPL code is included. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

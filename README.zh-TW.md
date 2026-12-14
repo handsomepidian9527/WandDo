@@ -91,6 +91,13 @@ WandDo/
 - **v0.5.x *(目前版本)*** — 內建 `CGVirtualDisplay` 一鍵虛擬延伸螢幕、雙鏡頭權重接力（光球位置＋主手居中度）、揉眼睛／`46%` 桌面防誤觸、跨屏放手防彈回、邊緣貼齊預覽與 Sidecar 相容；單掌橫拂暫停並留存 Issue。
 - **下一步** — 接回並強化 **Apple Pencil Pro**（不受方向限制的追蹤、Barrel Roll 與觸覺回饋）、單掌橫拂體驗重構、TLS-PSK 加密配對與 Homebrew Cask 發佈。
 
+## 已知問題（Known Issues）
+
+- **單掌橫拂（④ Palm Swipe）**：預設暫停，避免與一般瞄準及跨屏移動衝突。
+- **重開需重新授權權限**：重開 App（或重編安裝）後，macOS 可能會要求重新開啟權限。
+- **強光環境下 iPad Air 鏡頭追蹤不穩**：環境光強烈時，iPad Air 鏡頭較難穩定收入手部；手部靜止、未操作或張開時可能漏檢或出現多偵測。
+- **旁人面向平板時偵測卡住**：有他人在旁並面向 iPad 鏡頭時，系統會卡住並停止偵測使用者的手。
+
 ## 致謝
 
 - 虛擬螢幕執行階段介面參考 [KhaosT/CGVirtualDisplay](https://github.com/KhaosT/CGVirtualDisplay)（`Apache-2.0`）與 [Stengo/DeskPad](https://github.com/Stengo/DeskPad)（`MIT`）。本專案未包含任何 GPL 程式碼，詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
