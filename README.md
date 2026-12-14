@@ -97,6 +97,7 @@ WandDo/
 - **Permission re-prompt on restart**: Restarting (or rebuilding) the Mac app may require re-granting macOS permissions.
 - **iPad Air camera instability in strong ambient light**: Under bright lighting, the iPad Air front camera can struggle to capture hands reliably, causing missed detections when idle/still/open or extra false detections.
 - **Tracking stalls when another person faces the iPad**: When someone nearby faces the iPad camera, hand tracking can stall and stop detecting the user's hand.
+- **Two-Hand Resize instability**: Two-hand window zooming/resizing can behave inconsistently in real-world use.
 
 ## Acknowledgements
 
